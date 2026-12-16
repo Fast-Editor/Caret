@@ -6,6 +6,9 @@ import { parsePathRef } from './parse'
 import { api } from '@/lib/api'
 import { runCommand, hasCommand } from '@/lib/commands'
 import { useWorkspace } from '@/store/workspace'
+import { useUi } from '@/store/ui'
+import { notify } from '@/store/notifications'
+import { resolvePathRef } from './resolvePathRef'
 
 export { CodeBlock } from './CodeBlock'
 export { parseCodeHeader, parsePathRef, parseUnifiedDiff, diffStats } from './parse'
@@ -14,13 +17,25 @@ export interface MarkdownProps { text: string; streaming?: boolean; sessionId?: 
 
 const remarkPlugins = [remarkGfm]
 
+const pathRefIo = {
+  exists: async (path: string) => (await api.fs.stat(path)).exists,
+  quickOpen: (query: string, limit?: number) => api.fs.quickOpen(query, limit),
+}
+
+/** Open a chat path ref, locating it via the quick-open index when it is not directly under the root. */
+async function openPathRef(refPath: string, line: number | undefined, root: string | null | undefined): Promise<void> {
+  const res = await resolvePathRef(refPath, root, pathRefIo)
+  if (res.kind === 'found') { await runCommand('editor.openFile', { path: res.path, line }); return }
+  if (res.kind === 'ambiguous') { useUi.getState().openPalette('files', refPath); return }
+  notify('error', 'Cannot open file', `${refPath} was not found in the workspace`)
+}
+
 function InlineCode({ children }: { children?: ReactNode }) {
   const text = typeof children === 'string' ? children : Array.isArray(children) ? children.join('') : String(children ?? '')
   const ref = parsePathRef(text)
   const root = useWorkspace((s) => s.workspace?.root)
   if (ref && hasCommand('editor.openFile')) {
-    const abs = ref.path.startsWith('/') ? ref.path : root ? `${root}/${ref.path}` : ref.path
-    return <code className="mono text-[0.92em] px-1 py-px rounded bg-input border border-border cursor-pointer hover:border-accent text-accent" title={`Open ${abs}`} onClick={() => void runCommand('editor.openFile', { path: abs, line: ref.line })}>{text}</code>
+    return <code className="mono text-[0.92em] px-1 py-px rounded bg-input border border-border cursor-pointer hover:border-accent text-accent" title={`Open ${ref.path}`} onClick={() => void openPathRef(ref.path, ref.line, root)}>{text}</code>
   }
   return <code className="mono text-[0.92em] px-1 py-px rounded bg-input border border-border">{children}</code>
 }
