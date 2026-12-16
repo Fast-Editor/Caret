@@ -304,6 +304,13 @@ impl McpInner {
                 let mut tcfg = StreamableHttpClientTransportConfig::with_uri(url.clone());
                 let mut hm: HashMap<reqwest::header::HeaderName, reqwest::header::HeaderValue> = HashMap::new();
                 for (k, v) in cfg.headers.clone().unwrap_or_default() {
+                    if cfg.id == "user:t3" && k.eq_ignore_ascii_case("authorization") && v == crate::t3::T3_TOKEN_HEADER {
+                        let settings = self.app.state::<SettingsState>();
+                        let token_ref = settings.effective().t3.token_ref;
+                        let token = settings.secret(&token_ref).ok_or_else(|| CaretError::config("T3 MCP token is missing; store it in Settings → MCP → T3 Code"))?;
+                        tcfg = tcfg.auth_header(token);
+                        continue;
+                    }
                     if k.eq_ignore_ascii_case("authorization") { tcfg = tcfg.auth_header(v.strip_prefix("Bearer ").unwrap_or(&v).to_string()); continue; }
                     if let (Ok(n), Ok(val)) = (reqwest::header::HeaderName::from_bytes(k.as_bytes()), reqwest::header::HeaderValue::from_str(&v)) { hm.insert(n, val); }
                 }

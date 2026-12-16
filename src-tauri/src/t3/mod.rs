@@ -45,6 +45,9 @@ pub struct T3ConnectResult { pub name: String, pub url: String, pub snippet: Str
 #[serde(rename_all = "camelCase")]
 pub struct T3HandoffResult { pub thread_id: String, pub session_id: String }
 
+/// Stored in the user MCP config; resolved only when the T3 HTTP connection starts.
+pub(crate) const T3_TOKEN_HEADER: &str = "Bearer ${caret:t3-token}";
+
 fn resolve_binary(settings: &crate::core::settings::Settings) -> Option<PathBuf> {
     if let Some(p) = settings.t3.binary_path.as_deref().map(str::trim).filter(|p| !p.is_empty()) {
         return Some(PathBuf::from(crate::mcp::config::expand(p, None)));
@@ -133,33 +136,60 @@ pub async fn t3_status(settings: State<'_, SettingsState>) -> Result<T3Status> {
 
 /// Store the scoped T3 MCP token (`t3 auth session issue --scope …` on the T3 host) in secrets.json.
 #[tauri::command]
-pub fn t3_set_token(settings: State<'_, SettingsState>, token: String) -> Result<()> {
+pub async fn t3_set_token(settings: State<'_, SettingsState>, mcp: State<'_, crate::mcp::manager::McpManager>, token: String) -> Result<()> {
     let eff = settings.effective();
-    settings.set_secret(&eff.t3.token_ref, token.trim())
+    let token = token.trim();
+    settings.set_secret(&eff.t3.token_ref, token)?;
+    // The MCP client reads its Authorization header from mcp.json. Keep that copy in sync when a
+    // connected user replaces or removes the token, without connecting a server they have not set up yet.
+    if let Some(existing) = crate::mcp::config::load_user(false).into_iter().find(|s| s.id == "user:t3") {
+        if let Some(url) = existing.url.as_deref().or(eff.t3.mcp_url.as_deref()) {
+            let next = t3_mcp_config(url, !token.is_empty());
+            let same_connection_config = existing.url == next.url && existing.headers == next.headers;
+            save_t3_mcp_server(url, !token.is_empty())?;
+            mcp.inner.reload_user().await;
+            // A rotated token keeps the same config placeholder, so reconcile alone cannot see it changed.
+            if same_connection_config { mcp.inner.restart(None, "user:t3").await?; }
+        }
+    }
+    Ok(())
+}
+
+fn t3_mcp_config(url: &str, has_token: bool) -> crate::mcp::config::McpServerConfig {
+    let headers = has_token.then(|| BTreeMap::from([("Authorization".to_string(), T3_TOKEN_HEADER.to_string())]));
+    crate::mcp::config::McpServerConfig {
+        id: "user:t3".into(), name: "t3".into(), transport: crate::mcp::config::McpTransport::Http,
+        command: None, args: None, env: None, url: Some(url.to_string()),
+        headers, enabled: true, cwd: None, source: "user".into(), disabled_tools: None,
+    }
+}
+
+fn save_t3_mcp_server(url: &str, has_token: bool) -> Result<()> {
+    crate::mcp::config::save_server("user", None, &t3_mcp_config(url, has_token))?;
+    #[cfg(unix)]
+    { use std::os::unix::fs::PermissionsExt; std::fs::set_permissions(crate::paths::config_dir().join("mcp.json"), std::fs::Permissions::from_mode(0o600))?; }
+    Ok(())
+}
+
+fn public_mcp_snippet(url: &str, has_token: bool) -> String {
+    let mut server = json!({ "url": url });
+    if has_token { server["headers"] = json!({ "Authorization": "Bearer <your-scoped-token>" }); }
+    serde_json::to_string_pretty(&json!({ "mcpServers": { "t3": server } })).unwrap_or_default()
 }
 
 /// Point Caret's MCP client at a T3 server: remember the URL in settings and upsert the `t3` server
 /// (streamable HTTP, Bearer header when a token is stored) in the user MCP config. Returns the snippet
 /// to paste into other clients as well.
 #[tauri::command]
-pub fn t3_connect_mcp(settings: State<'_, SettingsState>, url: String) -> Result<T3ConnectResult> {
+pub async fn t3_connect_mcp(settings: State<'_, SettingsState>, mcp: State<'_, crate::mcp::manager::McpManager>, url: String) -> Result<T3ConnectResult> {
     let url = normalize_mcp_url(&url)?;
     let eff = settings.effective();
     let token = settings.secret(&eff.t3.token_ref);
     settings.patch(&json!({ "t3": { "enabled": true, "mcpUrl": url } }), "user")?;
-    let mut headers = BTreeMap::new();
-    if let Some(t) = &token { headers.insert("Authorization".to_string(), format!("Bearer {t}")); }
-    let cfg = crate::mcp::config::McpServerConfig {
-        id: "user:t3".into(), name: "t3".into(), transport: crate::mcp::config::McpTransport::Http,
-        command: None, args: None, env: None, url: Some(url.clone()),
-        headers: if headers.is_empty() { None } else { Some(headers.clone()) },
-        enabled: true, cwd: None, source: "user".into(), disabled_tools: None,
-    };
-    crate::mcp::config::save_server("user", None, &cfg)?;
-    #[cfg(unix)]
-    { use std::os::unix::fs::PermissionsExt; let _ = std::fs::set_permissions(crate::paths::config_dir().join("mcp.json"), std::fs::Permissions::from_mode(0o600)); }
-    let snippet = json!({ "mcpServers": { "t3": { "url": url, "headers": headers } } });
-    Ok(T3ConnectResult { name: "t3".into(), url, snippet: serde_json::to_string_pretty(&snippet).unwrap_or_default() })
+    save_t3_mcp_server(&url, token.is_some())?;
+    mcp.inner.reload_user().await;
+    let snippet = public_mcp_snippet(&url, token.is_some());
+    Ok(T3ConnectResult { name: "t3".into(), url, snippet })
 }
 
 /// Hand a desktop thread off to T3 Code: start a T3 thread (provider `caret` by default — the ACP provider
@@ -169,6 +199,7 @@ pub fn t3_connect_mcp(settings: State<'_, SettingsState>, url: String) -> Result
 #[tauri::command]
 pub async fn t3_handoff_thread(mgr: State<'_, Arc<AgentManager>>, settings: State<'_, SettingsState>, session_id: String, provider_id: Option<String>) -> Result<T3HandoffResult> {
     let h = mgr.handle(&session_id)?;
+    AgentManager::ensure_writable_session(&h)?;
     if h.is_running() { return Err(CaretError::invalid("Stop the running turn before handing this thread off to T3 Code")); }
     let eff = settings.effective();
     let bin = resolve_binary(&eff).ok_or_else(|| CaretError::config("No `t3` CLI found. Install T3 Code or set its path in Settings → MCP → T3 Code"))?;
@@ -182,8 +213,25 @@ pub async fn t3_handoff_thread(mgr: State<'_, Arc<AgentManager>>, settings: Stat
         (cwd, if prompt.is_empty() { "Continue.".into() } else { prompt })
     };
     let provider = provider_id.as_deref().map(str::trim).filter(|p| !p.is_empty()).unwrap_or("caret");
-    let stdout = run_t3(&bin, &["thread", "start", &cwd.to_string_lossy(), &prompt, "--provider", provider, "--json"], &cwd, 180).await?;
-    let thread_id = parse_thread_id(&stdout).ok_or_else(|| CaretError::provider(format!("could not read the T3 thread id from: {}", stdout.chars().take(300).collect::<String>())))?;
+    // Hold the Caret thread while the CLI starts the remote one. Otherwise it can receive a new
+    // local turn during a slow network call, before the final T3 thread id is known.
+    let previous_origin = {
+        let mut s = h.session.lock();
+        if s.origin.as_deref().is_some_and(|o| o.starts_with("t3:")) { return Err(CaretError::invalid("This thread is already being handed off to T3 Code")); }
+        if h.is_running() { return Err(CaretError::invalid("The agent started while preparing the handoff; stop it and try again")); }
+        s.origin.replace("t3:pending".into())
+    };
+    mgr.emit(AgentEvent::SessionReset { session_id: session_id.clone() });
+    let started = run_t3(&bin, &["thread", "start", &cwd.to_string_lossy(), &prompt, "--provider", provider, "--json"], &cwd, 180).await
+        .and_then(|stdout| parse_thread_id(&stdout).ok_or_else(|| CaretError::provider(format!("could not read the T3 thread id from: {}", stdout.chars().take(300).collect::<String>()))));
+    let thread_id = match started {
+        Ok(id) => id,
+        Err(e) => {
+            h.session.lock().origin = previous_origin;
+            mgr.emit(AgentEvent::SessionReset { session_id: session_id.clone() });
+            return Err(e);
+        }
+    };
     {
         let mut s = h.session.lock();
         s.origin = Some(format!("t3:{thread_id}"));
@@ -201,6 +249,17 @@ pub async fn t3_handoff_thread(mgr: State<'_, Arc<AgentManager>>, settings: Stat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mcp_token_rotation_and_public_snippet() {
+        let url = "https://host.example/mcp";
+        let stored = t3_mcp_config(url, true);
+        assert_eq!(stored.headers.as_ref().unwrap().get("Authorization").unwrap(), T3_TOKEN_HEADER);
+        assert!(t3_mcp_config(url, false).headers.is_none());
+        let snippet = public_mcp_snippet(url, true);
+        assert!(snippet.contains("<your-scoped-token>"));
+        assert!(!snippet.contains(T3_TOKEN_HEADER));
+    }
 
     #[test]
     fn mcp_url_normalization() {

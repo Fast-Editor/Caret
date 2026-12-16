@@ -679,7 +679,7 @@ impl HeadlessExecutor {
             "chat_duplicate_session" => {
                 let h = mgr.handle(&sid())?;
                 let mut s = h.session.lock().clone();
-                s.id = new_id(); s.title = format!("{} (copy)", s.title); s.created_at = now_ms(); s.updated_at = now_ms(); s.status = SessionStatus::Idle; s.queued.clear(); s.worktree_path = None; s.branch = None; s.cwd = s.workspace_root.clone(); s.checkpoints.clear(); s.transcript_marks.clear(); s.changes.clear(); s.pinned = false;
+                s.id = new_id(); s.title = format!("{} (copy)", s.title); s.created_at = now_ms(); s.updated_at = now_ms(); s.status = SessionStatus::Idle; s.queued.clear(); s.worktree_path = None; s.branch = None; s.cwd = s.workspace_root.clone(); s.checkpoints.clear(); s.transcript_marks.clear(); s.changes.clear(); s.pinned = false; s.origin = None;
                 let nh = crate::ai::agent::manager::SessionHandle::new(s);
                 let v = nh.session.lock().view();
                 mgr.persist_now(&nh);
@@ -707,6 +707,7 @@ impl HeadlessExecutor {
             }
             "chat_queue_send_now" => {
                 let h = mgr.handle(&sid())?;
+                AgentManager::ensure_writable_session(&h)?;
                 let qid = arg_str(args, "queuedId");
                 let item = { let mut s = h.session.lock(); let idx = s.queued.iter().position(|q| q.id == qid).ok_or_else(|| CaretError::not_found("queued message"))?; let it = s.queued.remove(idx); s.queued.insert(0, it.clone()); it };
                 let q = h.session.lock().queued.clone();
@@ -793,6 +794,7 @@ impl HeadlessExecutor {
             "chat_handoff_session" => {
                 if let Some(a) = arg_opt::<String>(args, "agentId").filter(|a| !a.is_empty() && a != "caret") { return Err(not_available(&format!("chat_handoff_session to external agent `{a}`"))); }
                 let h = mgr.handle(&sid())?;
+                AgentManager::ensure_writable_session(&h)?;
                 let settings = mgr.settings();
                 let resolve = |m: Option<&str>| crate::ai::llm::resolve_model(&settings, &self.settings, m);
                 crate::ai::agent::handoff::handoff_session(mgr, &h, arg_opt::<String>(args, "agentId").as_deref(), arg_opt::<String>(args, "modelId").as_deref(), &settings, &resolve).await?;
@@ -829,6 +831,7 @@ impl HeadlessExecutor {
             }
             "chat_regenerate" => {
                 let h = mgr.handle(&sid())?;
+                AgentManager::ensure_writable_session(&h)?;
                 if h.is_running() { return Err(CaretError::invalid("Stop the agent first")); }
                 let Some((text, context, images, mode)) = truncate_to(&h, &arg_str(args, "messageId"), true)? else { return Ok(Value::Null) };
                 mgr.persist_now(&h); mgr.emit(AgentEvent::SessionReset { session_id: sid() });
@@ -837,6 +840,7 @@ impl HeadlessExecutor {
             }
             "chat_edit_message" => {
                 let h = mgr.handle(&sid())?;
+                AgentManager::ensure_writable_session(&h)?;
                 if h.is_running() { return Err(CaretError::invalid("Stop the agent first")); }
                 let Some((_, context, images, mode)) = truncate_to(&h, &arg_str(args, "messageId"), true)? else { return Ok(Value::Null) };
                 let model_id = h.session.lock().model_id.clone();

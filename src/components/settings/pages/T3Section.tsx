@@ -34,7 +34,7 @@ export function T3Section() {
   }
   const saveToken = async () => {
     setBusy('token')
-    try { await api.t3.setToken(token); setToken(''); notify('success', 'T3 MCP token stored', 'It lives in secrets.json and is never shown again.'); void refresh() }
+    try { await api.t3.setToken(token); setToken(''); notify('success', 'T3 MCP token stored', 'An existing T3 MCP connection will use the new token.'); void refresh(); void useMcp.getState().load() }
     catch (e) { notify('error', 'Could not store token', errorMessage(e)) } finally { setBusy(null) }
   }
   const connect = async () => {
