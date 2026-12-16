@@ -26,6 +26,10 @@ pub const BUILTINS: &[Builtin] = &[
     Builtin { id: "glm", name: "GLM (Z.AI)", command: "glm-acp-agent", args: &[], description: "Zhipu GLM Coding Plan models as an ACP agent. Needs ZAI_API_KEY.", npm: Some("glm-acp-agent"), install_hint: "npm install -g glm-acp-agent", website: "https://www.npmjs.com/package/glm-acp-agent", icon: "bot", login: &[], status: &[], auth_file: None, account_env: None },
     Builtin { id: "cursor", name: "Cursor", command: "cursor-agent", args: &["acp"], description: "Cursor's agent through the official Cursor CLI in ACP mode (`cursor-agent acp`). Uses your Cursor login (paid plan required by Cursor).", npm: None, install_hint: "curl https://cursor.com/install -fsS | bash", website: "https://cursor.com/cli", icon: "bot", login: &["cursor-agent", "login"], status: &["cursor-agent", "status"], auth_file: None, account_env: None },
     Builtin { id: "grok", name: "Grok Build", command: "grok", args: &["agent", "stdio"], description: "xAI's Grok Build CLI in native ACP mode (`grok agent stdio`). Uses your Grok login (Sign in with Grok, or `grok login`) or XAI_API_KEY.", npm: None, install_hint: "curl -fsSL https://x.ai/cli/install.sh | sh", website: "https://x.ai/cli", icon: "bot", login: &["grok", "login"], status: &[], auth_file: Some("~/.grok/auth.json"), account_env: Some("GROK_HOME") },
+    Builtin { id: "antigravity", name: "Antigravity", command: "agy", args: &["acp"], description: "Google's Antigravity CLI in native ACP mode (`agy acp`). Uses your Google sign-in (run `agy acp --login` once) or a Gemini API key.", npm: None, install_hint: "Install Antigravity CLI from https://antigravity.google/docs/getting-started, then run `agy acp --login`", website: "https://antigravity.google/docs/cli/acp", icon: "bot", login: &["agy", "acp", "--login"], status: &[], auth_file: None, account_env: None },
+    Builtin { id: "kiro", name: "Kiro", command: "kiro-cli", args: &["acp"], description: "Amazon's Kiro CLI in native ACP mode (`kiro-cli acp`). Uses your Kiro sign-in (`kiro-cli login`) or KIRO_API_KEY.", npm: None, install_hint: "curl -fsSL https://cli.kiro.dev/install | bash", website: "https://kiro.dev/docs/cli/acp", icon: "bot", login: &["kiro-cli", "login"], status: &[], auth_file: None, account_env: None },
+    Builtin { id: "muse", name: "Muse Code", command: "muse", args: &["acp"], description: "Meta's Muse Code in native ACP mode (`muse acp`). Uses your Muse login (`muse login`) or META_API_KEY.", npm: None, install_hint: "Install Muse Code (see https://dev.meta.ai/docs/muse-code), then run `muse login`", website: "https://meta-models.github.io/muse-code-sdk/1.4/guides/editors-acp", icon: "bot", login: &["muse", "login"], status: &[], auth_file: None, account_env: None },
+    Builtin { id: "fx", name: "fx", command: "fx", args: &["acp"], description: "Vercel Labs' fx coding agent in native ACP mode (`fx acp`). Uses the fx login/backends configured on this machine (`fx login`).", npm: None, install_hint: "curl -fsSL https://fx.sh/setup.sh | bash, then `fx login`", website: "https://fx.sh", icon: "bot", login: &["fx", "login"], status: &[], auth_file: None, account_env: None },
 ];
 
 pub fn builtin_config(b: &Builtin) -> AcpAgentConfig {
@@ -295,7 +299,13 @@ mod account_status_tests {
     #[test]
     fn builtins_have_auth_metadata_and_new_agents() {
         let ids: Vec<&str> = super::BUILTINS.iter().map(|b| b.id).collect();
-        assert!(ids.contains(&"cursor") && ids.contains(&"grok"));
+        assert!(ids.contains(&"cursor") && ids.contains(&"grok") && ids.contains(&"antigravity"));
+        assert!(ids.contains(&"kiro") && ids.contains(&"muse") && ids.contains(&"fx"));
+        assert_eq!(super::builtin("antigravity").unwrap().command, "agy");
+        assert_eq!(super::builtin("antigravity").unwrap().args, &["acp"]);
+        assert_eq!(super::builtin("kiro").unwrap().args, &["acp"]);
+        assert_eq!(super::builtin("muse").unwrap().command, "muse");
+        assert_eq!(super::builtin("fx").unwrap().args, &["acp"]);
         assert_eq!(super::builtin("codex").unwrap().account_env, Some("CODEX_HOME"));
         assert_eq!(super::builtin("cursor").unwrap().login, &["cursor-agent", "login"]);
         assert_eq!(super::shell_quote("~/.codex-work"), "~/.codex-work");

@@ -11,6 +11,7 @@
 //!
 //! Lifecycle: `Settings.remote.enabled` or the `caret serve` CLI starts the server in `init`; `remote_set_enabled`
 //! / `remote_restart` reconcile it; `shutdown` stops it on app exit.
+pub mod headless;
 pub mod pairing;
 pub mod relay;
 pub mod server;
@@ -38,6 +39,10 @@ pub struct ServeArgs {
     pub no_window: bool,
     /// Print only the URLs (one per line) instead of the URL + pairing code banner.
     pub print_url: bool,
+    /// Run without any window/webview at all: invokes execute in-process (`remote/headless.rs`). No GUI process.
+    pub headless: bool,
+    /// Frontend build directory for headless mode (`--dist <dir>`); defaults to `./dist` relative to cwd.
+    pub dist: Option<String>,
 }
 
 static SERVE_ARGS: OnceLock<ServeArgs> = OnceLock::new();
@@ -62,6 +67,9 @@ pub fn strip_serve_args(args: &[String]) -> (Option<ServeArgs>, Vec<String>) {
             s if s.starts_with("--port=") => sa.port = s["--port=".len()..].parse().ok(),
             "--no-window" => sa.no_window = true,
             "--print-url" => sa.print_url = true,
+            "--headless" => sa.headless = true,
+            "--dist" => { if let Some(d) = it.next() { sa.dist = Some(d.clone()); } }
+            s if s.starts_with("--dist=") => sa.dist = Some(s["--dist=".len()..].to_string()),
             other => rest.push(other.to_string()),
         }
     }
@@ -167,7 +175,7 @@ impl RemoteManager {
         if let Some(prev) = prev { prev.shutdown_and_wait().await; }
         let weak = Arc::downgrade(self);
         let deps = Deps {
-            assets: Arc::new(AppAssets { app: self.app.clone() }), pairing: self.pairing.clone(), devices: self.devices.clone(), hub: self.hub.clone(),
+            assets: Arc::new(AppAssets { app: self.app.clone() }), pairing: self.pairing.clone(), devices: self.devices.clone(), hub: self.hub.clone(), direct_executor: None,
             executor_secret: self.executor_secret.clone(), version: self.app.package_info().version.to_string(),
             on_change: Some(Arc::new(move || { if let Some(m) = weak.upgrade() { m.broadcast(); } })),
         };
@@ -284,10 +292,13 @@ mod tests {
     #[test]
     fn strip_serve_args_parses_options_and_keeps_paths() {
         let (sa, rest) = strip_serve_args(&s(&["serve", "--host", "0.0.0.0", "--port", "18000", "--no-window", "--print-url", ".", "-g", "a.ts:3"]));
-        assert_eq!(sa, Some(ServeArgs { host: Some("0.0.0.0".into()), port: Some(18000), no_window: true, print_url: true }));
+        assert_eq!(sa, Some(ServeArgs { host: Some("0.0.0.0".into()), port: Some(18000), no_window: true, print_url: true, headless: false, dist: None }));
         assert_eq!(rest, s(&[".", "-g", "a.ts:3"]));
+        let (sa, rest) = strip_serve_args(&s(&["serve", "--headless", "--dist", "/tmp/dist", "--port", "17499", "~/proj"]));
+        assert_eq!(sa.as_ref().map(|a| (a.headless, a.dist.clone(), a.port)), Some((true, Some("/tmp/dist".into()), Some(17499))));
+        assert_eq!(rest, s(&["~/proj"]));
         let (sa, rest) = strip_serve_args(&s(&["serve", "--host=127.0.0.1", "--port=abc"]));
-        assert_eq!(sa, Some(ServeArgs { host: Some("127.0.0.1".into()), port: None, no_window: false, print_url: false }));
+        assert_eq!(sa, Some(ServeArgs { host: Some("127.0.0.1".into()), port: None, no_window: false, print_url: false, headless: false, dist: None }));
         assert!(rest.is_empty());
         let (sa, rest) = strip_serve_args(&s(&["serve"]));
         assert_eq!(sa, Some(ServeArgs::default()));

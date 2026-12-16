@@ -195,7 +195,7 @@ pub fn rebuild_transcript(plan: &HandoffPlan, summary: Option<&str>) -> Vec<LlmM
 pub fn fork_into(source: &Session, message_id: Option<&str>, budget_tokens: usize) -> Result<Session> {
     let mut s = source.clone();
     s.id = new_id(); s.created_at = now_ms(); s.updated_at = now_ms(); s.status = SessionStatus::Idle; s.current_turn = None;
-    s.queued.clear(); s.worktree_path = None; s.branch = None; s.cwd = s.workspace_root.clone();
+    s.queued.clear(); s.worktree_path = None; s.branch = None; s.cwd = s.workspace_root.clone(); s.origin = None;
     s.checkpoints.clear(); s.changes.clear(); s.pinned = false; s.archived = false; s.review_comments.clear(); s.last_verification_id = None;
     s.parent_session_id = Some(source.id.clone()); s.is_subagent = false; s.fan_out_group = None; s.fork_of_message_id = None;
     s.usage = Usage::default();
@@ -468,13 +468,13 @@ mod tests {
 
     #[test]
     fn fork_into_without_cut_copies_and_resets_bookkeeping() {
-        let mut src = Session::default(); src.title = "Auth bug".into(); src.pinned = true; src.worktree_path = Some("/wt".into());
+        let mut src = Session::default(); src.title = "Auth bug".into(); src.pinned = true; src.worktree_path = Some("/wt".into()); src.origin = Some("t3:thread-123".into());
         src.messages.push({ let mut m = u("hi"); m.checkpoint_id = Some("t1".into()); m });
         src.transcript.push(LlmMessage::user_text("hi"));
         src.usage.input_tokens = 99;
         let f = fork_into(&src, None, 12_000).unwrap();
         assert_ne!(f.id, src.id); assert_eq!(f.title, "Fork: Auth bug"); assert_eq!(f.parent_session_id.as_deref(), Some(src.id.as_str()));
-        assert!(!f.pinned && !f.is_subagent && f.worktree_path.is_none() && f.fork_of_message_id.is_none());
+        assert!(!f.pinned && !f.is_subagent && f.worktree_path.is_none() && f.fork_of_message_id.is_none() && f.origin.is_none());
         assert_eq!(f.messages.len(), 1); assert!(f.messages[0].checkpoint_id.is_none()); assert_eq!(f.transcript.len(), 1); assert_eq!(f.usage.input_tokens, 0);
         assert!(fork_into(&src, Some("nope"), 12_000).is_err());
     }

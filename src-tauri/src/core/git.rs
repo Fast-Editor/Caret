@@ -1,11 +1,13 @@
 //! Git integration: libgit2 for local reads/writes, the `git` CLI for network/stash/worktree ops.
 use crate::core::workspace::WorkspaceState;
 use crate::error::{CaretError, Result};
+use dashmap::DashMap;
 use crate::events;
 use git2::{BranchType, DiffFormat, DiffOptions, Oid, Repository, StatusOptions};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use tauri::{AppHandle, Manager};
 
 // ───────────────────────── types ─────────────────────────
@@ -76,18 +78,18 @@ pub struct GitRemote { pub name: String, pub url: String }
 /// The calling window's repository root (every command takes `window`; two windows may show different repositories).
 fn root_of(app: &AppHandle, label: &str) -> Result<PathBuf> { app.state::<WorkspaceState>().require_root_for(label) }
 
-fn open(root: &Path) -> Result<Repository> {
+pub(crate) fn open(root: &Path) -> Result<Repository> {
     Repository::discover(root).map_err(|_| CaretError::new("not_a_repo", format!("{} is not inside a git repository", root.display())))
 }
-fn workdir(repo: &Repository) -> PathBuf { repo.workdir().map(Path::to_path_buf).unwrap_or_else(|| repo.path().to_path_buf()) }
-fn rel(repo: &Repository, p: &str) -> PathBuf {
+pub(crate) fn workdir(repo: &Repository) -> PathBuf { repo.workdir().map(Path::to_path_buf).unwrap_or_else(|| repo.path().to_path_buf()) }
+pub(crate) fn rel(repo: &Repository, p: &str) -> PathBuf {
     let wd = workdir(repo);
     let pb = Path::new(p);
     if pb.is_absolute() { pb.strip_prefix(&wd).map(Path::to_path_buf).unwrap_or_else(|_| pb.to_path_buf()) } else { pb.to_path_buf() }
 }
-fn abs(repo: &Repository, p: &Path) -> String { workdir(repo).join(p).to_string_lossy().to_string() }
+pub(crate) fn abs(repo: &Repository, p: &Path) -> String { workdir(repo).join(p).to_string_lossy().to_string() }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T> + Send + 'static) -> Result<T> {
     tokio::task::spawn_blocking(f).await.map_err(|e| CaretError::internal(e.to_string()))?
 }
 /// Tell the windows showing this window's repository (and Rust listeners) that git state changed.
@@ -98,7 +100,7 @@ fn changed(app: &AppHandle, label: &str) {
     }
 }
 
-fn head_commit(repo: &Repository) -> Option<git2::Commit<'_>> { repo.head().ok().and_then(|h| h.peel_to_commit().ok()) }
+pub(crate) fn head_commit(repo: &Repository) -> Option<git2::Commit<'_>> { repo.head().ok().and_then(|h| h.peel_to_commit().ok()) }
 
 fn signature(repo: &Repository) -> git2::Signature<'static> {
     repo.signature().or_else(|_| git2::Signature::now("Caret", "caret@localhost")).expect("static signature")
@@ -109,7 +111,7 @@ fn state_name(s: git2::RepositoryState) -> &'static str {
     match s { Clean => "normal", Merge => "merge", Revert | RevertSequence => "revert", CherryPick | CherryPickSequence => "cherrypick", Bisect => "bisect", Rebase | RebaseInteractive | RebaseMerge | ApplyMailbox | ApplyMailboxOrRebase => "rebase" }
 }
 
-fn delta_status(d: git2::Delta) -> GitFileStatus {
+pub(crate) fn delta_status(d: git2::Delta) -> GitFileStatus {
     use git2::Delta::*;
     match d { Added => GitFileStatus::Added, Deleted => GitFileStatus::Deleted, Renamed => GitFileStatus::Renamed, Copied => GitFileStatus::Copied, Untracked => GitFileStatus::Untracked, Ignored => GitFileStatus::Ignored, Conflicted => GitFileStatus::Conflicted, Typechange => GitFileStatus::Typechange, _ => GitFileStatus::Modified }
 }
@@ -332,7 +334,7 @@ pub async fn git_commit(app: AppHandle, window: tauri::Window, message: String, 
 
 // ───────────────────────── history ─────────────────────────
 
-fn ref_decorations(repo: &Repository) -> HashMap<Oid, Vec<String>> {
+pub(crate) fn ref_decorations(repo: &Repository) -> HashMap<Oid, Vec<String>> {
     let mut m: HashMap<Oid, Vec<String>> = HashMap::new();
     if let Ok(refs) = repo.references() {
         for r in refs.flatten() {
@@ -346,13 +348,13 @@ fn ref_decorations(repo: &Repository) -> HashMap<Oid, Vec<String>> {
     m
 }
 
-fn to_commit(c: &git2::Commit, decos: &HashMap<Oid, Vec<String>>) -> GitCommit {
+pub(crate) fn to_commit(c: &git2::Commit, decos: &HashMap<Oid, Vec<String>>) -> GitCommit {
     let msg = c.message().unwrap_or("").to_string();
     let (summary, body) = match msg.split_once('\n') { Some((s, b)) => (s.trim().to_string(), b.trim().to_string()), None => (msg.trim().to_string(), String::new()) };
     GitCommit { sha: c.id().to_string(), short_sha: c.id().to_string()[..7].to_string(), summary, body, author: c.author().name().unwrap_or("").to_string(), email: c.author().email().unwrap_or("").to_string(), time: c.time().seconds(), parents: c.parent_ids().map(|o| o.to_string()).collect(), refs: decos.get(&c.id()).cloned().unwrap_or_default() }
 }
 
-fn touches_path(repo: &Repository, c: &git2::Commit, rel_path: &Path) -> bool {
+pub(crate) fn touches_path(repo: &Repository, c: &git2::Commit, rel_path: &Path) -> bool {
     let cur = c.tree().ok().and_then(|t| t.get_path(rel_path).ok()).map(|e| e.id());
     if c.parent_count() == 0 { return cur.is_some(); }
     for p in c.parents() {
@@ -677,10 +679,409 @@ pub async fn git_worktree_remove(app: AppHandle, window: tauri::Window, path: St
     changed(&app, window.label()); Ok(())
 }
 
+// ───────────────────────── pull requests (GitHub CLI) ─────────────────────────
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+pub struct GitPrInfo {
+    pub number: Option<i64>,
+    pub title: Option<String>,
+    pub url: Option<String>,
+    pub state: Option<String>,
+    #[serde(rename = "isDraft")] pub is_draft: bool,
+    #[serde(rename = "headRefName")] pub head_ref_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub review_decision: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub mergeable: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitPrCreateResult { pub ok: bool, pub url: Option<String>, pub output: String, pub command: String, pub existing: bool }
+
+/// `gh pr create` arguments for one PR. Pure so the flag shape is unit-tested without a GitHub remote.
+pub fn pr_create_args(title: &str, body: &str, draft: bool, base: Option<&str>) -> Vec<String> {
+    let mut args = vec!["pr".to_string(), "create".to_string(), "--title".to_string(), title.trim().to_string(), "--body".to_string(), body.trim().to_string()];
+    if draft { args.push("--draft".to_string()); }
+    if let Some(b) = base.map(str::trim).filter(|b| !b.is_empty()) { args.push("--base".to_string()); args.push(b.to_string()); }
+    args
+}
+
+/// The PR URL in `gh` output (stdout on success, stderr when one already exists).
+pub fn parse_pr_url(output: &str) -> Option<String> {
+    output.split_whitespace().find_map(|tok| {
+        let t = tok.trim_matches(|c| matches!(c, '"' | '\'' | '(' | ')' | '<' | '>' | ','));
+        let host = t.strip_prefix("https://")?;
+        let path = host.split('/').collect::<Vec<_>>();
+        // host/owner/repo/pull/<n>
+        if path.len() >= 5 && path[3] == "pull" && path[4].chars().all(|c| c.is_ascii_digit()) { Some(format!("https://{host}")) } else { None }
+    })
+}
+
+pub fn parse_pr_info(json_text: &str) -> Option<GitPrInfo> { serde_json::from_str(json_text.trim()).ok() }
+
+pub(crate) async fn run_gh(root: &Path, args: &[&str], timeout: std::time::Duration) -> Result<GitRemoteOpResult> {
+    let command = format!("gh {}", args.join(" "));
+    let gh = crate::acp::process::resolve_command("gh").ok_or_else(|| CaretError::config("GitHub CLI (`gh`) not found on PATH. Install it from https://cli.github.com and run `gh auth login`"))?;
+    let fut = tokio::process::Command::new(gh).args(args).current_dir(root)
+        .env("PATH", crate::acp::process::augmented_path()).env("LC_ALL", "C")
+        .stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).kill_on_drop(true).output();
+    match tokio::time::timeout(timeout, fut).await {
+        Ok(Ok(out)) => {
+            let mut text = String::from_utf8_lossy(&out.stdout).to_string();
+            let err = String::from_utf8_lossy(&out.stderr);
+            if !err.trim().is_empty() { if !text.is_empty() { text.push('\n'); } text.push_str(err.trim_end()); }
+            if text.len() > 64 * 1024 { text.truncate(64 * 1024); text.push_str("\n…"); }
+            Ok(GitRemoteOpResult { ok: out.status.success(), output: text, command })
+        }
+        Ok(Err(e)) => Ok(GitRemoteOpResult { ok: false, output: format!("failed to run gh: {e}"), command }),
+        Err(_) => Ok(GitRemoteOpResult { ok: false, output: format!("timed out after {}s", timeout.as_secs()), command }),
+    }
+}
+
+/// Create (or surface the existing) pull request for the current branch: pushes with `-u` first when the
+/// branch has no upstream, then `gh pr create`. Returns the PR URL either way it can be found.
+#[tauri::command]
+pub async fn git_create_pr(app: AppHandle, window: tauri::Window, title: String, body: Option<String>, draft: Option<bool>, base: Option<String>) -> Result<GitPrCreateResult> {
+    let root = root_of(&app, window.label())?;
+    if title.trim().is_empty() { return Err(CaretError::invalid("A pull request title is required")); }
+    let status = status_sync(&root)?;
+    let Some(branch) = status.branch.clone().filter(|b| !b.is_empty()) else { return Err(CaretError::invalid("Detached HEAD: check out a branch before creating a pull request")) };
+    if status.upstream.is_none() {
+        let push = run_git(&root, &["push", "-u", "origin", &branch], NET_TIMEOUT).await?;
+        if !push.ok { return Ok(GitPrCreateResult { ok: false, url: None, output: push.output, command: push.command, existing: false }); }
+    }
+    let args = pr_create_args(&title, body.as_deref().unwrap_or(""), draft.unwrap_or(false), base.as_deref());
+    let arg_refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    let r = run_gh(&root, &arg_refs, NET_TIMEOUT).await?;
+    let url = parse_pr_url(&r.output);
+    let existing = !r.ok && url.is_some();
+    changed(&app, window.label());
+    Ok(GitPrCreateResult { ok: r.ok || existing, url, output: r.output, command: r.command, existing })
+}
+
+/// The pull request for the current branch, if one exists (`gh pr view --json …`).
+#[tauri::command]
+pub async fn git_pr_view(app: AppHandle, window: tauri::Window) -> Result<Option<GitPrInfo>> {
+    let root = root_of(&app, window.label())?;
+    let r = run_gh(&root, &["pr", "view", "--json", "number,title,url,state,isDraft,headRefName"], std::time::Duration::from_secs(30)).await?;
+    if !r.ok {
+        let low = r.output.to_lowercase();
+        if low.contains("no pull requests") || low.contains("no pr") || low.contains("not found") { return Ok(None); }
+        return Err(CaretError::new("gh", r.output));
+    }
+    Ok(parse_pr_info(&r.output))
+}
+
+// ───────────────────────── pull request watching ─────────────────────────
+
+/// Comparable snapshot of a PR's watch-relevant state, parsed leniently from `gh pr view --json …`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GitPrSnapshot {
+    pub number: Option<i64>,
+    pub title: Option<String>,
+    pub url: Option<String>,
+    pub state: String,
+    pub is_draft: bool,
+    pub mergeable: String,
+    pub review_decision: String,
+    /// Sorted per-check `name=status/conclusion` entries.
+    pub checks: Vec<String>,
+    /// Sorted `author:state` review entries.
+    pub reviews: Vec<String>,
+}
+
+impl GitPrSnapshot {
+    /// Names of checks currently failed/errored/timed out.
+    pub fn failing_checks(&self) -> Vec<String> {
+        self.checks.iter().filter_map(|c| {
+            let (name, st) = c.split_once('=')?;
+            let st = st.to_lowercase();
+            if st.contains("fail") || st.contains("error") || st.contains("timed_out") || st.contains("cancelled") { Some(name.to_string()) } else { None }
+        }).collect()
+    }
+    /// All checks have reported a final status (none queued/in progress).
+    pub fn checks_completed(&self) -> bool {
+        !self.checks.is_empty() && self.checks.iter().all(|c| {
+            let st = c.split_once('=').map(|(_, s)| s.to_lowercase()).unwrap_or_default();
+            !st.contains("queued") && !st.contains("in_progress") && !st.contains("pending") && !st.is_empty()
+        })
+    }
+    pub fn is_terminal(&self) -> bool { matches!(self.state.as_str(), "MERGED" | "CLOSED") }
+}
+
+/// Parse the extended `gh pr view --json number,title,url,state,isDraft,mergeable,reviewDecision,statusCheckRollup,reviews` payload.
+pub fn parse_pr_snapshot(json_text: &str) -> Option<GitPrSnapshot> {
+    let v: serde_json::Value = serde_json::from_str(json_text.trim()).ok()?;
+    let s = |k: &str| v.get(k).and_then(|x| x.as_str()).unwrap_or("").to_string();
+    let mut checks: Vec<String> = v.get("statusCheckRollup").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|c| {
+        let name = c.get("name").and_then(|x| x.as_str()).or_else(|| c.get("context").and_then(|x| x.as_str()))?;
+        let st = c.get("status").and_then(|x| x.as_str()).map(|st| {
+            let concl = c.get("conclusion").and_then(|x| x.as_str()).unwrap_or("");
+            if concl.is_empty() { st.to_string() } else { format!("{st}/{concl}") }
+        }).or_else(|| c.get("state").and_then(|x| x.as_str()).map(|x| x.to_string())).unwrap_or_default();
+        Some(format!("{name}={st}"))
+    }).collect()).unwrap_or_default();
+    checks.sort();
+    let mut reviews: Vec<String> = v.get("reviews").and_then(|x| x.as_array()).map(|a| a.iter().filter_map(|r| {
+        let author = r.pointer("/author/login").and_then(|x| x.as_str()).unwrap_or("?");
+        let st = r.get("state").and_then(|x| x.as_str()).unwrap_or("?");
+        Some(format!("{author}:{st}"))
+    }).collect()).unwrap_or_default();
+    reviews.sort();
+    Some(GitPrSnapshot {
+        number: v.get("number").and_then(|x| x.as_i64()),
+        title: v.get("title").and_then(|x| x.as_str()).map(|x| x.to_string()),
+        url: v.get("url").and_then(|x| x.as_str()).map(|x| x.to_string()),
+        state: { let st = s("state").to_uppercase(); if st.is_empty() { "OPEN".into() } else { st } },
+        is_draft: v.get("isDraft").and_then(|x| x.as_bool()).unwrap_or(false),
+        mergeable: s("mergeable"),
+        review_decision: s("reviewDecision"),
+        checks,
+        reviews,
+    })
+}
+
+/// Human-readable events between two snapshots (empty = nothing worth waking the agent for).
+pub fn pr_change_events(old: &GitPrSnapshot, new: &GitPrSnapshot) -> Vec<String> {
+    let mut out = vec![];
+    if old.state != new.state { out.push(format!("PR state changed: {} → {}", old.state, new.state)); }
+    if old.is_draft != new.is_draft { out.push(if new.is_draft { "PR converted to draft".into() } else { "PR marked ready for review".into() }); }
+    if new.mergeable == "CONFLICTING" && old.mergeable != "CONFLICTING" { out.push("PR now has merge conflicts".into()); }
+    let old_fail: BTreeSet<String> = old.failing_checks().into_iter().collect();
+    let new_fail: BTreeSet<String> = new.failing_checks().into_iter().collect();
+    let newly: Vec<String> = new_fail.difference(&old_fail).cloned().collect();
+    if !newly.is_empty() { out.push(format!("checks newly failing: {}", newly.join(", "))); }
+    if !old_fail.is_empty() && new_fail.is_empty() && new.checks_completed() { out.push("all checks are passing now".into()); }
+    else if old.checks_completed() != new.checks_completed() && new.checks_completed() && new_fail.is_empty() && old_fail.is_empty() && !old.checks.is_empty() { out.push("all checks completed".into()); }
+    if old.review_decision != new.review_decision && !new.review_decision.is_empty() { out.push(format!("review decision: {}", new.review_decision)); }
+    if new.reviews.len() > old.reviews.len() {
+        let added: Vec<String> = new.reviews.iter().filter(|r| !old.reviews.contains(r)).cloned().collect();
+        if !added.is_empty() { out.push(format!("new review(s): {}", added.join(", "))); }
+    }
+    out
+}
+
+const PR_WATCH_FIELDS: &str = "number,title,url,state,isDraft,mergeable,reviewDecision,statusCheckRollup,reviews";
+
+pub(crate) async fn fetch_pr_snapshot(root: &Path) -> Result<Option<GitPrSnapshot>> {
+    let r = run_gh(root, &["pr", "view", "--json", PR_WATCH_FIELDS], std::time::Duration::from_secs(30)).await?;
+    if !r.ok {
+        let low = r.output.to_lowercase();
+        if low.contains("no pull requests") || low.contains("no pr") || low.contains("not found") { return Ok(None); }
+        return Err(CaretError::new("gh", r.output));
+    }
+    Ok(parse_pr_snapshot(&r.output))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitPrWatchInfo {
+    pub session_id: String,
+    pub number: Option<i64>,
+    pub title: Option<String>,
+    pub url: Option<String>,
+    pub branch: String,
+    pub wakes: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub last_event: Option<String>,
+}
+
+struct PrWatchEntry {
+    info: parking_lot::Mutex<GitPrWatchInfo>,
+    snapshot: parking_lot::Mutex<GitPrSnapshot>,
+    abort: parking_lot::Mutex<Option<tokio::task::AbortHandle>>,
+}
+
+/// Live PR watches by Caret session id. A watch polls `gh pr view` and submits a follow-up turn into the
+/// session when the PR changes (checks fail/pass, reviews, merge conflicts, merged/closed).
+#[derive(Default)]
+pub struct PrWatchState { watches: DashMap<String, Arc<PrWatchEntry>> }
+
+type PrSnapshotFetch = Arc<dyn Fn(PathBuf) -> std::pin::Pin<Box<dyn std::future::Future<Output = Option<GitPrSnapshot>> + Send>> + Send + Sync>;
+
+pub(crate) async fn pr_watch_loop(
+    mgr: Arc<crate::ai::agent::manager::AgentManager>,
+    watches: Arc<PrWatchState>,
+    session_id: String,
+    root: PathBuf,
+    interval: std::time::Duration,
+    fetch: PrSnapshotFetch,
+) {
+    let mut failures = 0usize;
+    loop {
+        tokio::time::sleep(interval).await;
+        let Some(entry) = watches.watches.get(&session_id).map(|e| e.clone()) else { break };
+        let new = match fetch(root.clone()).await {
+            Some(s) => { failures = 0; s }
+            None => {
+                failures += 1;
+                if failures >= 8 { tracing::warn!(session = %session_id, "pr watch: giving up after repeated fetch failures"); break; }
+                continue;
+            }
+        };
+        let events = { let old = entry.snapshot.lock(); pr_change_events(&old, &new) };
+        let terminal = new.is_terminal();
+        let url = new.url.clone().unwrap_or_default();
+        { *entry.snapshot.lock() = new; }
+        if !events.is_empty() {
+            let text = format!("[PR watch] {}. PR: {} — inspect the current state (gh pr view / checks) and fix or report as appropriate. Do not re-run passing checks unnecessarily.", events.join("; "), if url.is_empty() { "current branch".to_string() } else { url });
+            let mode = mgr.get_loaded(&session_id).map(|h| h.session.lock().mode.clone()).unwrap_or_else(|| "agent".into());
+            let req = crate::ai::agent::session::SendMessageRequest { session_id: session_id.clone(), text, mode, ..Default::default() };
+            match mgr.submit(req).await {
+                Ok(()) => {
+                    let mut info = entry.info.lock();
+                    info.wakes += 1;
+                    info.last_event = Some(events.join("; "));
+                    info.url = entry.snapshot.lock().url.clone();
+                    info.number = entry.snapshot.lock().number;
+                    info.title = entry.snapshot.lock().title.clone();
+                }
+                Err(e) => { tracing::warn!(session = %session_id, error = %e.message, "pr watch: could not wake thread"); break; }
+            }
+            if entry.info.lock().wakes >= 16 { tracing::info!(session = %session_id, "pr watch: wake budget reached, stopping"); break; }
+        }
+        if terminal { break; }
+    }
+    watches.watches.remove(&session_id);
+}
+
+/// Shared implementation behind `git_pr_watch_start` and the headless remote executor.
+pub(crate) async fn pr_watch_start_in(mgr: Arc<crate::ai::agent::manager::AgentManager>, watches: Arc<PrWatchState>, root: PathBuf, session_id: String, interval_secs: Option<u64>) -> Result<GitPrWatchInfo> {
+    let _ = mgr.handle(&session_id)?; // the thread must exist
+    if let Some((_, old)) = watches.watches.remove(&session_id) { if let Some(a) = old.abort.lock().take() { a.abort(); } }
+    let status = status_sync(&root)?;
+    let branch = status.branch.clone().filter(|b| !b.is_empty()).ok_or_else(|| CaretError::invalid("Detached HEAD: check out a branch whose pull request to watch"))?;
+    let snapshot = fetch_pr_snapshot(&root).await?.ok_or_else(|| CaretError::invalid(format!("No pull request found for branch {branch}. Create one first (Git → Create pull request…)")))?;
+    let info = GitPrWatchInfo { session_id: session_id.clone(), number: snapshot.number, title: snapshot.title.clone(), url: snapshot.url.clone(), branch, wakes: 0, last_event: None };
+    let entry = Arc::new(PrWatchEntry { info: parking_lot::Mutex::new(info.clone()), snapshot: parking_lot::Mutex::new(snapshot), abort: parking_lot::Mutex::new(None) });
+    watches.watches.insert(session_id.clone(), entry.clone());
+    let interval = std::time::Duration::from_secs(interval_secs.unwrap_or(120).clamp(10, 3600));
+    let fetch: PrSnapshotFetch = Arc::new(|r: PathBuf| Box::pin(async move { fetch_pr_snapshot(&r).await.ok().flatten() }));
+    let handle = tokio::spawn(pr_watch_loop(mgr, watches.clone(), session_id.clone(), root, interval, fetch));
+    *entry.abort.lock() = Some(handle.abort_handle());
+    Ok(info)
+}
+
+impl PrWatchState {
+    pub(crate) fn stop_watch(&self, session_id: &str) -> bool {
+        match self.watches.remove(session_id) {
+            Some((_, entry)) => { if let Some(a) = entry.abort.lock().take() { a.abort(); } true }
+            None => false,
+        }
+    }
+    pub(crate) fn list_watches(&self) -> Vec<GitPrWatchInfo> {
+        self.watches.iter().map(|e| e.value().info.lock().clone()).collect()
+    }
+}
+
+#[tauri::command]
+pub async fn git_pr_watch_start(app: AppHandle, window: tauri::Window, session_id: String, interval_secs: Option<u64>) -> Result<GitPrWatchInfo> {
+    let root = root_of(&app, window.label())?;
+    let mgr: Arc<crate::ai::agent::manager::AgentManager> = app.state::<Arc<crate::ai::agent::manager::AgentManager>>().inner().clone();
+    let watches: Arc<PrWatchState> = app.state::<Arc<PrWatchState>>().inner().clone();
+    pr_watch_start_in(mgr, watches, root, session_id, interval_secs).await
+}
+
+#[tauri::command]
+pub fn git_pr_watch_stop(app: AppHandle, session_id: String) -> Result<bool> {
+    let watches: Arc<PrWatchState> = app.state::<Arc<PrWatchState>>().inner().clone();
+    Ok(watches.stop_watch(&session_id))
+}
+
+#[tauri::command]
+pub fn git_pr_watch_list(app: AppHandle) -> Result<Vec<GitPrWatchInfo>> {
+    let watches: Arc<PrWatchState> = app.state::<Arc<PrWatchState>>().inner().clone();
+    Ok(watches.watches.iter().map(|e| e.value().info.lock().clone()).collect())
+}
+
 // ───────────────────────── tests ─────────────────────────
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn pr_args_url_and_info_parsing() {
+        assert_eq!(pr_create_args("  Fix bug ", "Body", false, None), vec!["pr", "create", "--title", "Fix bug", "--body", "Body"]);
+        let args = pr_create_args("T", "", true, Some(" main "));
+        assert!(args.contains(&"--draft".to_string()));
+        assert_eq!(args[args.len() - 2..], ["--base", "main"]);
+        assert_eq!(parse_pr_url("Creating pull request for main into develop at https://github.com/o/r/pull/42\n").as_deref(), Some("https://github.com/o/r/pull/42"));
+        assert_eq!(parse_pr_url("a pull request for branch \"main\" already exists:\nhttps://github.com/o/r/pull/7").as_deref(), Some("https://github.com/o/r/pull/7"));
+        assert_eq!(parse_pr_url("no url here"), None);
+        let info = parse_pr_info(r#"{"number":42,"title":"T","url":"https://github.com/o/r/pull/42","state":"OPEN","isDraft":true,"headRefName":"feat/x"}"#).unwrap();
+        assert_eq!(info.number, Some(42)); assert!(info.is_draft); assert_eq!(info.head_ref_name.as_deref(), Some("feat/x"));
+        assert!(parse_pr_info("not json").is_none());
+    }
+    fn snap(state: &str, lint: &str) -> GitPrSnapshot {
+        GitPrSnapshot { number: Some(7), title: Some("T".into()), url: Some("https://github.com/o/r/pull/7".into()), state: state.into(), is_draft: false, mergeable: "MERGEABLE".into(), review_decision: String::new(), checks: vec![format!("lint=COMPLETED/{lint}"), "test=COMPLETED/SUCCESS".into()], reviews: vec![] }
+    }
+
+    #[test]
+    fn pr_snapshot_parsing_and_change_events() {
+        let j = r#"{"number":7,"title":"T","url":"https://github.com/o/r/pull/7","state":"OPEN","isDraft":false,"mergeable":"MERGEABLE","reviewDecision":"APPROVED","statusCheckRollup":[{"__typename":"CheckRun","name":"lint","status":"COMPLETED","conclusion":"FAILURE"},{"__typename":"StatusContext","context":"ci","state":"SUCCESS"}],"reviews":[{"author":{"login":"sam"},"state":"APPROVED"}]}"#;
+        let s = parse_pr_snapshot(j).unwrap();
+        assert_eq!(s.failing_checks(), vec!["lint"]);
+        assert!(s.checks_completed());
+        assert!(s.checks.contains(&"ci=SUCCESS".to_string()), "{:?}", s.checks);
+        // no change -> no events
+        assert!(pr_change_events(&s, &s).is_empty());
+        // newly failing, then recovery, then merged
+        let ok = snap("OPEN", "SUCCESS");
+        let bad = snap("OPEN", "FAILURE");
+        assert!(pr_change_events(&ok, &bad).iter().any(|e| e.contains("newly failing: lint")), "{:?}", pr_change_events(&ok, &bad));
+        assert!(pr_change_events(&bad, &ok).iter().any(|e| e.contains("all checks are passing")), "{:?}", pr_change_events(&bad, &ok));
+        let merged = snap("MERGED", "SUCCESS");
+        assert!(pr_change_events(&ok, &merged).iter().any(|e| e.contains("OPEN → MERGED")));
+        assert!(merged.is_terminal());
+        let conflict = GitPrSnapshot { mergeable: "CONFLICTING".into(), ..snap("OPEN", "SUCCESS") };
+        assert!(pr_change_events(&ok, &conflict).iter().any(|e| e.contains("conflicts")));
+    }
+
+    #[tokio::test]
+    async fn pr_watch_loop_wakes_agent_on_changes_and_stops_at_merge() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        struct OkProvider;
+        #[async_trait::async_trait]
+        impl crate::ai::llm::LlmProvider for OkProvider {
+            async fn stream(&self, req: &crate::ai::llm::LlmRequest, tx: tokio::sync::mpsc::Sender<crate::ai::llm::LlmEvent>, _c: tokio_util::sync::CancellationToken) -> crate::error::Result<()> {
+                use crate::ai::llm::{LlmEvent, StopReason};
+                let text = if req.purpose == "title" { "T" } else { "ok" };
+                let _ = tx.send(LlmEvent::MessageStart { model: req.model.model.clone() }).await;
+                let _ = tx.send(LlmEvent::TextDelta { index: 0, text: text.into() }).await;
+                let _ = tx.send(LlmEvent::Stop { reason: StopReason::EndTurn, detail: None }).await;
+                Ok(())
+            }
+            async fn list_models(&self) -> crate::error::Result<Vec<String>> { Ok(vec![]) }
+            async fn embed(&self, _m: &str, _i: &[String]) -> crate::error::Result<Vec<Vec<f32>>> { Ok(vec![]) }
+            fn name(&self) -> &'static str { "ok" }
+        }
+        let ws = crate::ai::agent::testutil::temp_workspace();
+        // A catalog model no other test submits turns with (the default model would pollute parallel tests
+        // that resolve it while this provider is registered).
+        { let mut m = crate::ai::llm::TEST_PROVIDERS.lock(); m.get_or_insert_with(Default::default).insert("gemini-2.5-pro".into(), Arc::new(OkProvider)); }
+        let mgr = Arc::new(crate::ai::agent::manager::AgentManager::new());
+        let h = mgr.create_session(Some(ws.path().to_path_buf()), Some("agent".into()), Some("gemini-2.5-pro".into()), None, false, None).await.unwrap();
+        let sid = h.id();
+        let watches = Arc::new(PrWatchState::default());
+        let baseline = snap("OPEN", "SUCCESS");
+        let entry = Arc::new(PrWatchEntry { info: parking_lot::Mutex::new(GitPrWatchInfo { session_id: sid.clone(), number: Some(7), title: Some("T".into()), url: baseline.url.clone(), branch: "feat".into(), wakes: 0, last_event: None }), snapshot: parking_lot::Mutex::new(baseline.clone()), abort: parking_lot::Mutex::new(None) });
+        watches.watches.insert(sid.clone(), entry.clone());
+        let seq: Arc<Vec<GitPrSnapshot>> = Arc::new(vec![baseline.clone(), snap("OPEN", "FAILURE"), snap("OPEN", "SUCCESS"), snap("MERGED", "SUCCESS")]);
+        let idx = Arc::new(AtomicUsize::new(0));
+        let seq2 = seq.clone(); let idx2 = idx.clone();
+        let fetch: PrSnapshotFetch = Arc::new(move |_root: PathBuf| {
+            let seq = seq2.clone(); let idx = idx2.clone();
+            Box::pin(async move { let i = idx.fetch_add(1, Ordering::SeqCst).min(seq.len() - 1); Some(seq[i].clone()) })
+        });
+        tokio::spawn(pr_watch_loop(mgr.clone(), watches.clone(), sid.clone(), ws.path().to_path_buf(), std::time::Duration::from_millis(20), fetch));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while watches.watches.contains_key(&sid) && std::time::Instant::now() < deadline { tokio::time::sleep(std::time::Duration::from_millis(25)).await; }
+        assert!(!watches.watches.contains_key(&sid), "watch loop stopped after merge");
+        for _ in 0..400 { if !h.is_running() { break; } tokio::time::sleep(std::time::Duration::from_millis(25)).await; }
+        assert_eq!(entry.info.lock().wakes, 3, "fail + recovery + merged each woke the thread");
+        let texts: Vec<String> = h.session.lock().messages.iter().filter(|m| m.role == crate::ai::agent::session::MessageRole::User).map(|m| m.text()).collect();
+        assert_eq!(texts.iter().filter(|t| t.contains("[PR watch]")).count(), 3, "{texts:?}");
+        { let mut m = crate::ai::llm::TEST_PROVIDERS.lock(); if let Some(map) = m.as_mut() { map.remove("gemini-2.5-pro"); } }
+    }
+
     fn repo_fixture() -> (tempfile::TempDir, Repository) {
         let d = tempfile::tempdir().unwrap();
         let repo = Repository::init(d.path()).unwrap();

@@ -37,6 +37,16 @@ pub struct Rpc {
 impl Rpc {
     /// Start reader/writer tasks over the agent's stdio. `log` receives protocol diagnostics (never full payloads).
     pub fn start(stdin: ChildStdin, stdout: ChildStdout, handler: Arc<dyn IncomingHandler>, log: Arc<dyn Fn(String) + Send + Sync>) -> Arc<Self> {
+        Self::start_rw(stdout, stdin, handler, log)
+    }
+
+    /// Generic transport for either side of the connection (agent process stdio, or an in-memory duplex in tests).
+    pub fn start_rw<R, W>(stdout: R, stdin: W, handler: Arc<dyn IncomingHandler>, log: Arc<dyn Fn(String) + Send + Sync>) -> Arc<Self>
+    where
+        R: tokio::io::AsyncRead + Unpin + Send + 'static,
+        W: tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        let stdout = stdout;
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
         let rpc = Arc::new(Self { tx, pending: DashMap::new(), next: AtomicU64::new(1), closed: AtomicBool::new(false) });
         // writer

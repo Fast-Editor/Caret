@@ -276,8 +276,17 @@ impl AgentManager {
     }
 
     // ───────── run / queue / stop ─────────
+    /// A handed-off thread is a historical record in Caret; new turns belong in T3.
+    pub fn ensure_writable_session(h: &SessionHandle) -> Result<()> {
+        if h.session.lock().origin.as_deref().is_some_and(|o| o.starts_with("t3:")) {
+            return Err(CaretError::invalid("This thread was handed off to T3 Code. Continue it there or fork it in Caret."));
+        }
+        Ok(())
+    }
+
     pub async fn submit(self: &Arc<Self>, req: SendMessageRequest) -> Result<()> {
         let h = self.handle(&req.session_id)?;
+        Self::ensure_writable_session(&h)?;
         // New activity wakes a snoozed thread and re-opens a settled one.
         let woke = { let mut s = h.session.lock(); let w = s.snoozed_until.is_some() || s.settled; s.snoozed_until = None; s.settled = false; w };
         if woke { let sv = h.session.lock().summary_view(); self.emit(AgentEvent::SessionUpdated { session: sv }); }
@@ -295,6 +304,7 @@ impl AgentManager {
     /// waiting for the turn to finish like `submit`). Not running: identical to `submit`.
     pub async fn steer(self: &Arc<Self>, req: SendMessageRequest) -> Result<()> {
         let h = self.handle(&req.session_id)?;
+        Self::ensure_writable_session(&h)?;
         if h.is_running() {
             let pending = { let mut st = h.steer.lock(); st.push(QueuedMessage::from_request(req)); st.clone() };
             self.emit(AgentEvent::Steer { session_id: h.id(), pending });
@@ -545,6 +555,27 @@ pub fn slugify(s: &str) -> String {
     let mut out: String = s.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
     while out.contains("--") { out = out.replace("--", "-"); }
     out.trim_matches('-').chars().take(32).collect()
+}
+
+#[cfg(test)]
+mod handoff_guard_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn handed_off_sessions_reject_submit_and_steer() {
+        let ws = crate::ai::agent::testutil::temp_workspace();
+        let mgr = Arc::new(AgentManager::new());
+        let h = mgr.create_session(Some(ws.path().to_path_buf()), None, None, None, false, None).await.unwrap();
+        assert!(AgentManager::ensure_writable_session(&h).is_ok());
+        h.session.lock().origin = Some("t3-acp".into());
+        assert!(AgentManager::ensure_writable_session(&h).is_ok());
+        h.session.lock().origin = Some("t3:thread-123".into());
+        let req = SendMessageRequest { session_id: h.id(), text: "one more turn".into(), mode: "agent".into(), ..Default::default() };
+        assert!(mgr.submit(req.clone()).await.is_err());
+        assert!(mgr.steer(req).await.is_err());
+        assert!(!h.is_running());
+        assert!(h.session.lock().messages.is_empty());
+    }
 }
 
 /// Create a git worktree at `<worktrees.location>/<slug>` on a branch rendered from `worktrees.branchTemplate`.

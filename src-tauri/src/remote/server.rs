@@ -57,6 +57,8 @@ pub struct Deps {
     pub pairing: Arc<Pairing>,
     pub devices: Arc<DeviceStore>,
     pub hub: Arc<Hub>,
+    /// Headless mode: when set, client invokes execute in-process (no desktop webview executor needed).
+    pub direct_executor: Option<Arc<dyn super::relay::DirectExecutor>>,
     pub executor_secret: String,
     pub version: String,
     /// Fired after a pairing (the UI refreshes its device list).
@@ -71,6 +73,7 @@ impl RemoteServer {
         let listener = tokio::net::TcpListener::bind((host, port)).await.map_err(|e| CaretError::io(format!("remote: cannot listen on {host}:{port}: {e}")))?;
         let port = listener.local_addr().map_err(|e| CaretError::io(e.to_string()))?.port();
         let shutdown = CancellationToken::new();
+        if let Some(direct) = &deps.direct_executor { deps.hub.set_direct_executor(Some(direct.clone())); }
         let deps = Arc::new(deps);
         let sd = shutdown.clone();
         let accept_task = tokio::spawn(async move {
@@ -357,7 +360,7 @@ mod tests {
         let pairing = Arc::new(Pairing::default());
         let devices = Arc::new(DeviceStore::load(dir.join("devices.json")));
         let hub = Hub::new();
-        let d = Deps { assets: Arc::new(assets), pairing: pairing.clone(), devices: devices.clone(), hub: hub.clone(), executor_secret: "s3cret".into(), version: "9.9.9".into(), on_change: None };
+        let d = Deps { assets: Arc::new(assets), pairing: pairing.clone(), devices: devices.clone(), hub: hub.clone(), direct_executor: None, executor_secret: "s3cret".into(), version: "9.9.9".into(), on_change: None };
         (d, pairing, devices, hub)
     }
 
@@ -492,5 +495,27 @@ mod tests {
         server.shutdown();
         let closed = tokio::time::timeout(Duration::from_secs(5), async { loop { match client2.next().await { None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break true, _ => {} } } }).await.unwrap();
         assert!(closed);
+    }
+
+    struct EchoDirect;
+    impl crate::remote::relay::DirectExecutor for EchoDirect {
+        fn execute(&self, _hub: Arc<crate::remote::relay::Hub>, _client: u64, cmd: &str, _args: Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = (bool, Value)> + Send>> {
+            let cmd = cmd.to_string();
+            Box::pin(async move { (true, json!({ "echo": cmd })) })
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn direct_executor_answers_without_webview_socket() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut d, _pairing, devices, _hub) = deps(dir.path());
+        d.direct_executor = Some(Arc::new(EchoDirect));
+        let server = RemoteServer::start("127.0.0.1", 0, d).await.unwrap();
+        let (_info, token) = devices.add("Phone", "ua").unwrap();
+        let (mut client, _) = connect_async(format!("ws://127.0.0.1:{}/ws?role=client&token={token}", server.port)).await.unwrap();
+        client.send(Message::text(json!({ "t": "invoke", "id": 3, "cmd": "git_status", "args": {} }).to_string())).await.unwrap();
+        let r = next_text(&mut client).await;
+        assert_eq!(r, json!({ "t": "reply", "id": 3, "ok": true, "value": { "echo": "git_status" } }));
+        server.shutdown();
     }
 }

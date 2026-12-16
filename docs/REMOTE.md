@@ -13,6 +13,10 @@ caret serve --print-url             # just the URL(s), for scripts
 Or from the app: Settings → **Remote** → *Enable remote access*, pick the bind address and press **Show pairing
 code**. The same page lists the URLs, the connected browsers and the paired devices.
 
+**Headless (no desktop window at all):** `caret serve --headless [--port N] [--dist <dir>] [folder]` runs the
+same server in a GUI-less process where invokes execute in-process instead of relaying to a webview. See
+[Headless mode](#headless-mode-caret-serve---headless) below.
+
 ## How it works
 
 ```
@@ -85,10 +89,41 @@ executor or the client set changes.
 Without Tailscale, prefer `--host 127.0.0.1` plus an SSH tunnel (`ssh -L 17430:127.0.0.1:17430 mac`), or stay on a
 network you trust.
 
+## Headless mode (`caret serve --headless`)
+
+```sh
+caret serve --headless --port 17430 ~/code/project     # folder is the initial workspace root
+caret serve --headless --dist ./dist                    # frontend build to serve (default: ./dist, or $CARET_REMOTE_DIST)
+```
+
+With `--headless` there is **no window and no webview**: the process is the server plus a direct executor
+(`src-tauri/src/remote/headless.rs`) that runs invokes in-process against the same Rust core (settings, session
+store, fs/git sync helpers, `AgentManager`). The relay hub dispatches to it instead of a desktop executor socket,
+so it runs under launchd/systemd or over SSH on a headless host and survives independently of any GUI.
+
+* **Frontend assets** come from a `dist/` directory on disk (`--dist`, `$CARET_REMOTE_DIST`, else `./dist`):
+  run `npm run build:web` first. Without a build the pairing page, `/health`, `/pair` and the WebSocket API
+  still work; the app page shows a "frontend not built" notice.
+* **Supported**: `app_info`, settings (get/update/reset/secrets), workspace open/current/recent, fs
+  read/write/stat/list/quick-open, git status/diff/stage/commit/log/branches/blame/worktrees/push/pull/stash,
+  pull-request create/view/watch, and the chat surface (list/create/get/send/steer/stop/approve/answer, queue,
+  checkpoints, accept/reject changes, search, forks/handoff-to-builtin/fan-out, worktree policies, scratch
+  threads) including `chat_subscribe` streaming and `plugin:event|listen` for settings/git/fs/workspace events
+  this process emits.
+* **Not available headless** (answered with a `not_available_headless` error, never silently): terminals (PTY),
+  LSP, debugger, MCP servers/tools, codebase index & docs, browser tool, external (ACP) agents, usage ledger,
+  Verified-Diff auto-runs and window/dialog/clipboard commands. The blocked remote commands stay blocked
+  (`remote_executor_secret`, `remote_pairing_code`, `remote_revoke_device`, `remote_set_enabled`,
+  `remote_restart`); `remote_status` reports the headless server's own addr/devices/clients.
+* **One workspace root** (the positional folder, or whatever a client opens) serves every browser, exactly like
+  the GUI relay's focused window. Pairing, tokens and TLS caveats are unchanged — still plain HTTP, so use
+  Tailscale or an SSH tunnel off-loopback.
+
 ## Limitations
 
-* **The desktop app must keep running and its window must exist.** The executor lives in the main webview; with
-  `--no-window` the window is hidden but not closed. Closing Caret ends every remote session.
+* **GUI mode: the desktop app must keep running and its window must exist.** The executor lives in the main
+  webview; with `--no-window` the window is hidden but not closed. Closing Caret ends every remote session.
+  (`--headless` above removes this constraint for the supported command subset.)
 * **Plain HTTP.** No TLS is built in; use Tailscale, an SSH tunnel or a reverse proxy with certificates.
 * **One desktop, one executor.** A browser sees the desktop's workspace and sessions; two people working in the same
   Caret see and edit the same state. Opening a different folder in the browser changes it for the desktop too.
@@ -110,5 +145,6 @@ network you trust.
 | `src-tauri/src/remote/pairing.rs` | pairing codes (TTL, one-time, rate limit) and `devices.json` |
 | `src-tauri/remote/shim.js`, `pair.html` | browser shim and pairing page (embedded with `include_str!`) |
 | `src/lib/remoteExecutor.ts` | desktop executor (channel/event mapping, reconnect, command filter) |
+| `src-tauri/src/remote/headless.rs` | `caret serve --headless`: GUI-less process + direct in-process executor (settings/fs/git/chat subset, channel streaming, disk `dist/` assets) |
 | `src/components/remote/index.tsx` | starts the executor in the desktop; shows the "Remote session" strip in a browser |
 | `src/components/settings/pages/Remote.tsx` | the settings page |

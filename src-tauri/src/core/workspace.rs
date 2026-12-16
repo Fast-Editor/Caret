@@ -74,13 +74,13 @@ pub fn info_for(root: &Path) -> WorkspaceInfo {
 fn recent_path() -> PathBuf { paths::config_dir().join("recent.json") }
 fn now() -> u64 { std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0) }
 
-fn load_recent() -> Vec<RecentWorkspace> {
+pub(crate) fn load_recent() -> Vec<RecentWorkspace> {
     let mut v: Vec<RecentWorkspace> = std::fs::read_to_string(recent_path()).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default();
     for r in &mut v { r.exists = Path::new(&r.path).is_dir(); }
     v
 }
-fn save_recent(v: &[RecentWorkspace]) { let _ = std::fs::create_dir_all(paths::config_dir()); let _ = std::fs::write(recent_path(), serde_json::to_string_pretty(v).unwrap_or_default()); }
-fn touch_recent(root: &Path) {
+pub(crate) fn save_recent(v: &[RecentWorkspace]) { let _ = std::fs::create_dir_all(paths::config_dir()); let _ = std::fs::write(recent_path(), serde_json::to_string_pretty(v).unwrap_or_default()); }
+pub(crate) fn touch_recent(root: &Path) {
     let mut v = load_recent();
     let p = root.to_string_lossy().to_string();
     v.retain(|r| r.path != p);

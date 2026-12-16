@@ -29,6 +29,12 @@ Confirmed launch commands (October 2026):
 | OpenCode | `opencode acp` | `brew install anomalyco/tap/opencode` or `npm i -g opencode-ai` |
 | Pi | `pi-acp` | `npm i -g pi-acp` |
 | GLM (Z.AI) | `glm-acp-agent` | `npm i -g glm-acp-agent` (`ZAI_API_KEY`) |
+| Cursor | `cursor-agent acp` | install the Cursor CLI (uses your Cursor login) |
+| Grok Build | `grok agent stdio` | install the Grok CLI (uses your Grok login or `XAI_API_KEY`) |
+| Antigravity | `agy acp` | install Antigravity CLI from https://antigravity.google/docs/getting-started, then `agy acp --login` once |
+| Kiro | `kiro-cli acp` | `curl -fsSL https://cli.kiro.dev/install \| bash`, then `kiro-cli login` |
+| Muse Code | `muse acp` | install Muse Code (https://dev.meta.ai/docs/muse-code), then `muse login` (or set `META_API_KEY`) |
+| fx | `fx acp` | `curl -fsSL https://fx.sh/setup.sh \| bash`, then `fx login` |
 
 Custom agents: any executable + args + env. Caret resolves commands against PATH plus
 `~/.caret/acp/node_modules/.bin`, Homebrew, nvm/fnm/volta/bun locations (GUI apps on macOS
@@ -79,6 +85,10 @@ personal plan can coexist. Entries record `basedOn` so the builtin's login and s
 | Codex | `codex-acp` | `codex login` | `codex login status` | `CODEX_HOME` |
 | Cursor | `cursor-agent acp` | `cursor-agent login` | `cursor-agent status` | — |
 | Grok Build | `grok agent stdio` (native ACP) | Sign in with Grok (ACP) or `grok login` | `~/.grok/auth.json` | `GROK_HOME` |
+| Antigravity | `agy acp` (native ACP) | `agy acp --login` (Google sign-in) | — (agy's own store) | — |
+| Kiro | `kiro-cli acp` (native ACP) | `kiro-cli login` | — | — |
+| Muse Code | `muse acp` (native ACP) | `muse login` | — | — |
+| fx | `fx acp` (native ACP) | `fx login` | — | — |
 | Gemini CLI | `gemini --experimental-acp` | `gemini` (then `/auth`) | `~/.gemini/oauth_creds.json` | — |
 | OpenCode | `opencode acp` | `opencode auth login` | `opencode auth list` | — |
 
@@ -142,15 +152,20 @@ After a turn that changed files, the Verified Diff engine auto-runs exactly as i
 - `CARET_LIVE_TEST=1 cargo test --lib acp::tests::live -- --nocapture` — real Claude Code round trip through
   `claude-agent-acp` using your own login (verified 2026-10-26: "pong" in ~23 s, 5 modes reported).
 
+## Caret as an ACP agent (`caret acp`)
+
+The direction above is Caret as ACP *client*. Caret also ships the inverse — `caret acp`, Caret's built-in agent
+speaking ACP v1 on stdio, headless — so ACP clients such as T3 Code can spawn Caret as a provider and its threads
+appear in their desktop/web/phone apps. See [T3.md](T3.md) for registration, the method/event mapping and the
+headless limitations.
+
 ## Gaps
 
-- `session/load` (resuming the agent's own context after a restart) is not used yet; Caret re-creates the
-  ACP session and sends a transcript summary instead.
-- `session/set_mode` is exposed via `acp_set_mode` and the status event, but the composer's mode selector
-  still shows Caret modes; an ACP-mode picker is a follow-up.
-- Agent terminals (`terminal/create`) run unsandboxed and are not classified; the approval card shows an
-  *unsandboxed* chip. Wrapping them with `sandbox::wrap` + `sandbox::classify` is the next step.
-- Token counts are not mapped from `usage_update` (only context size and cost), so cards show `0 in · 0 out`.
-- Audio prompt blocks and `resource_link` for non-file mentions are not sent.
+- `session/load` (resuming the agent's own context after a restart) is not used yet on the client side; Caret
+  re-creates the ACP session and sends a transcript summary instead. (The `caret acp` agent side implements
+  `session/load` with transcript replay.)
 - The agent's slash commands (`available_commands_update`) are captured (`acp_session_info`) but not yet
   surfaced in the slash command picker.
+- Audio prompt blocks are not sent to external agents; `resource_link` is sent only for file mentions.
+- MCP client transport limits apply to streamable-HTTP servers too: legacy SSE connections fail with a clear
+  error, and OAuth-protected servers need a bearer token in the config headers (no OAuth flow yet).

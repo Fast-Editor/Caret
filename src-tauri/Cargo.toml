@@ -91,6 +91,11 @@ flate2 = "1"
 # --- mcp ---
 rmcp = { version = "3.7", default-features = false, features = ["client", "transport-child-process", "transport-streamable-http-client-reqwest", "client-side-sse", "reqwest", "macros"] }
 
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }
+serde_json = "1"
+async-trait = "0.1"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 # Nil-safe native Open panel (core/dialogs.rs): AppKit can return no panel at all when its remote-view service is
 # gone, and the generated bindings used by the dialog plugin abort the process on that nil.
