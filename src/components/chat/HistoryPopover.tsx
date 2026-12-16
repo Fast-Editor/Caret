@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Popover, DropdownMenu } from 'radix-ui'
-import { AlarmClock, Archive, BellOff, CheckCheck, ChevronRight, Copy, Download, Ellipsis, FolderGit2, FolderOpen, History, LoaderCircle, Pencil, Pin, Search, Sparkles, Trash2 } from 'lucide-react'
+import { AlarmClock, Archive, BellOff, CheckCheck, ChevronRight, Copy, Download, Ellipsis, FolderGit2, FolderOpen, History, LoaderCircle, Pencil, Pin, Search, Smartphone, Sparkles, Trash2 } from 'lucide-react'
 import type { ChatSessionSummary, MessageSearchHit } from '@/types'
 import { useChat, isSessionBusy } from '@/store/chat'
 import { useUi } from '@/store/ui'
@@ -15,6 +15,13 @@ const toggleCls = (on: boolean) => `text-[10.5px] px-1 rounded whitespace-nowrap
 export function SessionMenu({ s, onRename }: { s: ChatSessionSummary; onRename: () => void }) {
   const { pinSession, archiveSession, deleteSession, duplicateSession, exportSession, snoozeSession, settleSession, regenerateTitle } = useChat.getState()
   const snoozed = isSnoozed(s)
+  const handoffToT3 = async () => {
+    try {
+      const { api } = await import('@/lib/api')
+      const r = await api.t3.handoffThread(s.id)
+      void runCommand('app.notify', { level: 'success', title: 'Handed off to T3 Code', message: `T3 thread ${r.threadId} — continue it from T3 desktop, web or iPhone (needs the Caret provider registered in T3, docs/T3.md).` })
+    } catch (e) { void runCommand('app.notify', { level: 'error', title: 'T3 handoff failed', message: String(e) }) }
+  }
   const exportAs = async (format: 'markdown' | 'json') => {
     const content = await exportSession(s.id, format)
     try { const { save } = await import('@tauri-apps/plugin-dialog'); const { api } = await import('@/lib/api'); const path = await save({ defaultPath: `${s.title.replace(/[^\w.-]+/g, '_')}.${format === 'markdown' ? 'md' : 'json'}` }); if (path) { await api.fs.writeFile(path, content); void runCommand('app.notify', { level: 'success', title: 'Exported', message: path }) } }
@@ -26,6 +33,7 @@ export function SessionMenu({ s, onRename }: { s: ChatSessionSummary; onRename: 
       <DropdownMenu.Portal><DropdownMenu.Content align="end" sideOffset={4} className="z-50 min-w-[190px] rounded-md border border-border bg-tooltip p-1 shadow-[var(--shadow)] text-fg" onClick={(e) => e.stopPropagation()}>
         <DropdownMenu.Item className={itemCls} onSelect={onRename}><Pencil size={12} /> Rename</DropdownMenu.Item>
         <DropdownMenu.Item className={itemCls} onSelect={() => void regenerateTitle(s.id).catch(() => {})}><Sparkles size={12} /> Regenerate title</DropdownMenu.Item>
+        <DropdownMenu.Item className={itemCls} disabled={s.status === 'running'} title={s.status === 'running' ? 'Stop the turn first' : 'Continue this thread in T3 Code (desktop/web/iPhone)'} onSelect={() => void handoffToT3()}><Smartphone size={12} /> Continue in T3 Code</DropdownMenu.Item>
         <DropdownMenu.Item className={itemCls} onSelect={() => void pinSession(s.id, !s.pinned)}><Pin size={12} /> {s.pinned ? 'Unpin' : 'Pin'}</DropdownMenu.Item>
         <DropdownMenu.Sub>
           <DropdownMenu.SubTrigger className={itemCls}><AlarmClock size={12} /> {snoozed ? `Snoozed (${fmtWake(s.snoozedUntil ?? 0)})` : 'Snooze'}</DropdownMenu.SubTrigger>

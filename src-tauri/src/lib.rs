@@ -19,6 +19,7 @@ pub mod browser;
 pub mod debug;
 pub mod orchestrator;
 pub mod remote;
+pub mod t3;
 pub mod warren;
 // REGISTER:modules (index, mcp, browser)
 
@@ -40,8 +41,40 @@ fn init_tracing() {
     }
 }
 
+/// `caret acp [--check]`: run Caret's built-in agent as an ACP agent on stdio, headless (no window), so an ACP
+/// client such as T3 Code can spawn it as a provider and its threads appear in that client's apps (docs/T3.md).
+/// Returns Some(exit_code) when the invocation was handled here and the GUI must not start.
+fn run_acp_cli() -> Option<i32> {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // `caret serve --headless`: the remote server with no GUI process at all (direct in-process executor,
+    // docs/REMOTE.md). Handled here, before any Tauri/window initialization.
+    if args.first().map(|a| a.as_str()) == Some("serve") && args.iter().any(|a| a == "--headless") {
+        init_tracing();
+        let (sa, rest) = remote::strip_serve_args(&args);
+        let sa = sa.unwrap_or_default();
+        let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
+        let code = match rt.block_on(remote::headless::run_headless(sa, rest)) { Ok(()) => 0, Err(e) => { eprintln!("caret serve --headless: {e}"); 1 } };
+        return Some(code);
+    }
+    if args.first().map(|a| a.as_str()) != Some("acp") { return None; }
+    init_tracing();
+    if args.iter().any(|a| a == "--check" || a == "-h" || a == "--help") && !args.iter().any(|a| a == "serve") {
+        if args.iter().any(|a| a == "-h" || a == "--help") && !args.iter().any(|a| a == "--check") {
+            eprintln!("caret acp [--check]\n\nRun Caret's built-in agent as an ACP agent on stdio (for T3 Code and other ACP clients).\n--check  Print provider diagnostics as JSON and exit.");
+            return Some(0);
+        }
+        println!("{}", acp::agent::check_info());
+        return Some(0);
+    }
+    let mgr = std::sync::Arc::new(ai::agent::manager::AgentManager::new());
+    let rt = tokio::runtime::Builder::new_multi_thread().enable_all().build().expect("tokio runtime");
+    let code = match rt.block_on(acp::agent::run_stdio(mgr)) { Ok(()) => 0, Err(e) => { eprintln!("[caret-acp] fatal: {e}"); 1 } };
+    Some(code)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    if let Some(code) = run_acp_cli() { std::process::exit(code); }
     init_tracing();
     tracing::info!(version = env!("CARGO_PKG_VERSION"), "starting Caret");
     // `caret serve [--host H] [--port N] [--no-window] [--print-url]`: remember the overrides for `remote::init`.
@@ -81,6 +114,7 @@ pub fn run() {
         .manage(ai::review::ReviewState::default())
         .manage(orchestrator::OrchestratorState::default())
         .manage(warren::WarrenState::default())
+        .manage(std::sync::Arc::new(core::git::PrWatchState::default()))
         .menu(|app| menu::build(app))
         .on_menu_event(|app, ev| menu::on_menu_event(app, ev.id().0.as_str()))
         .on_window_event(|window, event| core::windows::on_window_event(window, event))
@@ -144,7 +178,7 @@ pub fn run() {
             core::cli::cli_take_pending_opens, core::cli::cli_status, core::cli::cli_install, core::cli::cli_uninstall,
             core::search::search_text, core::search::search_cancel, core::search::search_replace,
             // REGISTER:commands:search
-            core::git::git_status, core::git::git_diff, core::git::git_diff_stat, core::git::git_stage, core::git::git_unstage, core::git::git_stage_all, core::git::git_unstage_all, core::git::git_discard, core::git::git_commit, core::git::git_log, core::git::git_commit_files, core::git::git_show_file, core::git::git_blame, core::git::git_branches, core::git::git_checkout, core::git::git_create_branch, core::git::git_delete_branch, core::git::git_push, core::git::git_pull, core::git::git_fetch, core::git::git_stash, core::git::git_stash_pop, core::git::git_worktrees, core::git::git_worktree_add, core::git::git_worktree_remove, core::git::git_init, core::git::git_remotes, core::git::git_default_branch,
+            core::git::git_status, core::git::git_diff, core::git::git_diff_stat, core::git::git_stage, core::git::git_unstage, core::git::git_stage_all, core::git::git_unstage_all, core::git::git_discard, core::git::git_commit, core::git::git_log, core::git::git_commit_files, core::git::git_show_file, core::git::git_blame, core::git::git_branches, core::git::git_checkout, core::git::git_create_branch, core::git::git_delete_branch, core::git::git_push, core::git::git_pull, core::git::git_fetch, core::git::git_stash, core::git::git_stash_pop, core::git::git_create_pr, core::git::git_pr_view, core::git::git_pr_watch_start, core::git::git_pr_watch_stop, core::git::git_pr_watch_list, core::git::git_worktrees, core::git::git_worktree_add, core::git::git_worktree_remove, core::git::git_init, core::git::git_remotes, core::git::git_default_branch,
             // REGISTER:commands:git
             core::pty::pty_spawn, core::pty::pty_write, core::pty::pty_resize, core::pty::pty_kill, core::pty::pty_list, core::pty::pty_read_buffer, core::pty::pty_run_command,
             // REGISTER:commands:pty
@@ -178,6 +212,8 @@ pub fn run() {
             orchestrator::orchestrator_status, orchestrator::orchestrator_rotate_token, orchestrator::orchestrator_snippets,
             // REGISTER:commands:remote
             remote::remote_status, remote::remote_pairing_code, remote::remote_revoke_device, remote::remote_executor_secret, remote::remote_is_serving, remote::remote_set_enabled, remote::remote_restart,
+            // REGISTER:commands:t3
+            t3::t3_status, t3::t3_set_token, t3::t3_connect_mcp, t3::t3_handoff_thread,
             // REGISTER:commands:warren
             warren::commands::warren_status, warren::commands::warren_set_key, warren::commands::warren_list_instances, warren::commands::warren_get_instance, warren::commands::warren_create_instance, warren::commands::warren_instance_action, warren::commands::warren_exec, warren::commands::warren_terminal_url, warren::commands::warren_logs,
             warren::binding::warren_bind_thread, warren::binding::warren_unbind_thread, warren::binding::warren_sync,

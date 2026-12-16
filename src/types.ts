@@ -82,6 +82,12 @@ export interface GitCommit {
 export interface GitBlameLine { line: number; sha: string; shortSha: string; author: string; time: number; summary: string; isUncommitted: boolean }
 export interface GitWorktree { path: string; branch: string | null; head: string; isMain: boolean; isLocked: boolean }
 export interface GitRemoteOpResult { ok: boolean; output: string; command: string }
+/** `gh pr view --json …` for the current branch (docs/T3.md PR flow). */
+export interface GitPrInfo { number?: number; title?: string; url?: string; state?: string; isDraft: boolean; headRefName?: string }
+/** Result of `git_create_pr`: the PR URL when created (or already existing), else the gh/git output. */
+export interface GitPrCreateResult { ok: boolean; url?: string; output: string; command: string; existing: boolean }
+/** One live PR watch (`git_pr_watch_start`): a thread woken with a follow-up turn when its PR changes. */
+export interface GitPrWatchInfo { sessionId: string; number?: number; title?: string; url?: string; branch: string; wakes: number; lastEvent?: string }
 export interface GitDiffStat { files: number; additions: number; deletions: number }
 export interface GitCommitFile { path: string; status: GitFileStatus; additions: number; deletions: number }
 
@@ -207,6 +213,7 @@ export interface Settings {
   remote: RemoteSettings
   window: WindowSettings
   warren: WarrenSettings
+  t3: T3Settings
 }
 /** Mirrors `WindowSettings` in src-tauri/src/core/settings.rs (docs/MULTI_WINDOW.md). */
 export interface WindowSettings {
@@ -301,6 +308,8 @@ export interface ChatSession {
   permissionMode?: PermissionMode
   /** Scratch thread living in ~/.caret/scratch/<id> until promoted to a project. */
   scratch?: boolean
+  /** Session provenance (docs/T3.md): `t3-acp` = born in `caret acp` for an ACP client (e.g. T3 Code), `t3:<id>` = handed off to T3 Code. */
+  origin?: string
 }
 export interface ChatSessionSummary {
   id: string; title: string; workspaceRoot: string; createdAt: number; updatedAt: number; mode: ModeId
@@ -657,6 +666,13 @@ export interface OrchestratorSnippets { claudeCode: string; codexToml: string; c
 // ───────────────────────────── remote access (`caret serve`) ─────────────────────────────
 /** Mirrors `RemoteSettings` in src-tauri/src/core/settings.rs. */
 export interface RemoteSettings { enabled: boolean; host: string; port: number }
+// ───────────────────────────── T3 Code bridge (docs/T3.md) ─────────────────────────────
+/** Mirrors `T3Settings` in src-tauri/src/core/settings.rs. The MCP token lives in secrets.json under `tokenRef`. */
+export interface T3Settings { enabled: boolean; mcpUrl?: string; tokenRef: string; binaryPath?: string }
+/** `t3_status`: local `t3` CLI probe plus what to register in T3 so Caret threads reach its desktop/web/iPhone apps. */
+export interface T3Status { installed: boolean; binary?: string; running: boolean; detail: string; status?: unknown; mcpUrl?: string; hasToken: boolean; caretBinary?: string; caretCommand: string }
+export interface T3ConnectResult { name: string; url: string; snippet: string }
+export interface T3HandoffResult { threadId: string; sessionId: string }
 // ───────────────────────────── Warren sandboxes ─────────────────────────────
 /** vCPU, GB RAM and GB disk of a Warren instance. */
 export interface WarrenShape { cpu: number; memory: number; disk: number }

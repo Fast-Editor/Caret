@@ -21,18 +21,39 @@ pub const NO_EXECUTOR: &str = "Caret desktop is not connected";
 pub type Sender = UnboundedSender<String>;
 pub type ChangeHook = Arc<dyn Fn() + Send + Sync>;
 
+/// In-process executor for headless `caret serve --headless` (see `remote::headless`): the hub dispatches client
+/// invokes straight to it instead of relaying to a desktop webview, so no window needs to exist. Returns
+/// `(ok, value_or_error)`; the hub turns that into the usual `{ t: "reply" }` frame.
+pub trait DirectExecutor: Send + Sync {
+    fn execute(&self, hub: Arc<Hub>, client: u64, cmd: &str, args: Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = (bool, Value)> + Send>>;
+}
+
 struct Client { tx: Sender, device_id: String }
 
 #[derive(Default)]
 pub struct Hub {
     executor: Mutex<Option<(u64, Sender)>>,
+    direct: Mutex<Option<Arc<dyn DirectExecutor>>>,
     clients: DashMap<u64, Client>,
     next_id: AtomicU64,
     on_change: Mutex<Option<ChangeHook>>,
+    me: std::sync::OnceLock<std::sync::Weak<Hub>>,
 }
 
 impl Hub {
-    pub fn new() -> Arc<Self> { Arc::new(Self::default()) }
+    pub fn new() -> Arc<Self> {
+        let hub = Arc::new(Self::default());
+        let _ = hub.me.set(Arc::downgrade(&hub));
+        hub
+    }
+    pub(crate) fn arc(&self) -> Option<Arc<Self>> { self.me.get().and_then(|w| w.upgrade()) }
+
+    /// Install (or clear) the in-process direct executor. While set it takes precedence over the webview
+    /// executor socket: headless serving has no webview to relay to.
+    pub fn set_direct_executor(&self, direct: Option<Arc<dyn DirectExecutor>>) { *self.direct.lock() = direct; self.changed(); }
+    pub fn has_direct_executor(&self) -> bool { self.direct.lock().is_some() }
+    fn direct_executor(&self) -> Option<Arc<dyn DirectExecutor>> { self.direct.lock().clone() }
+    pub fn has_client(&self, id: u64) -> bool { self.clients.contains_key(&id) }
 
     /// Called whenever the executor or the client set changes (status broadcasts).
     pub fn set_on_change(&self, f: ChangeHook) { *self.on_change.lock() = Some(f); }
@@ -51,7 +72,7 @@ impl Hub {
         let mut g = self.executor.lock();
         if g.as_ref().map(|(x, _)| *x == gen).unwrap_or(false) { *g = None; drop(g); self.changed(); }
     }
-    pub fn executor_connected(&self) -> bool { self.executor.lock().is_some() }
+    pub fn executor_connected(&self) -> bool { self.direct.lock().is_some() || self.executor.lock().is_some() }
     fn executor_sender(&self) -> Option<Sender> { self.executor.lock().as_ref().map(|(_, tx)| tx.clone()) }
 
     pub fn add_client(&self, tx: Sender, device_id: impl Into<String>) -> u64 {
@@ -76,8 +97,11 @@ impl Hub {
         ids.len()
     }
 
-    fn send_to_client(&self, id: u64, frame: Value) {
-        if let Some(c) = self.clients.get(&id) { let _ = c.tx.send(frame.to_string()); }
+    fn send_to_client(&self, id: u64, frame: Value) { let _ = self.send_frame(id, frame); }
+
+    /// Send a frame to one client; false when the client is gone (subscription loops use this to stop).
+    pub fn send_frame(&self, id: u64, frame: Value) -> bool {
+        match self.clients.get(&id) { Some(c) => c.tx.send(frame.to_string()).is_ok(), None => false }
     }
 
     /// A frame from client `client`. Only `invoke` is meaningful; everything else is ignored.
@@ -88,6 +112,21 @@ impl Hub {
         let cmd = v.get("cmd").and_then(Value::as_str).unwrap_or("").to_string();
         if cmd.is_empty() {
             self.send_to_client(client, json!({ "t": "reply", "id": id, "ok": false, "error": "missing cmd" }));
+            return;
+        }
+        if let Some(direct) = self.direct_executor() {
+            let args = v.get("args").cloned().unwrap_or_else(|| json!({}));
+            match self.arc() {
+                Some(hub) => {
+                    tokio::spawn(async move {
+                        let (ok, val) = direct.execute(hub.clone(), client, &cmd, args).await;
+                        let mut frame = json!({ "t": "reply", "id": id, "ok": ok });
+                        if ok { frame["value"] = val; } else { frame["error"] = val; }
+                        hub.send_frame(client, frame);
+                    });
+                }
+                None => self.send_to_client(client, json!({ "t": "reply", "id": id, "ok": false, "error": NO_EXECUTOR })),
+            }
             return;
         }
         let Some(ex) = self.executor_sender() else {
@@ -197,6 +236,36 @@ mod tests {
         assert_eq!(hub.drop_device("d"), 1);
         assert_eq!(recv(&mut r2)["t"], "client_gone");
         assert_eq!(count.load(Ordering::Relaxed), 4, "attach, attach, add, remove");
+    }
+
+    struct EchoDirect;
+    impl DirectExecutor for EchoDirect {
+        fn execute(&self, _hub: Arc<Hub>, _client: u64, cmd: &str, args: Value) -> std::pin::Pin<Box<dyn std::future::Future<Output = (bool, Value)> + Send>> {
+            let cmd = cmd.to_string();
+            Box::pin(async move { (true, json!({ "echo": cmd, "args": args })) })
+        }
+    }
+
+    #[tokio::test]
+    async fn direct_executor_takes_precedence_over_webview_socket() {
+        let hub = Hub::new();
+        hub.set_direct_executor(Some(Arc::new(EchoDirect)));
+        assert!(hub.executor_connected());
+        let (etx, mut erx) = unbounded_channel();
+        hub.attach_executor(etx);
+        let (tx, mut rx) = unbounded_channel();
+        let c = hub.add_client(tx, "dev1");
+        hub.on_client_frame(c, r#"{"t":"invoke","id":5,"cmd":"git_status","args":{}}"#);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let mut reply = Value::Null;
+        while std::time::Instant::now() < deadline {
+            if let Ok(f) = rx.try_recv() { reply = serde_json::from_str(&f).unwrap(); break; }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        assert_eq!(reply, json!({ "t": "reply", "id": 5, "ok": true, "value": { "echo": "git_status", "args": {} } }));
+        assert!(erx.try_recv().is_err(), "nothing was relayed to the webview executor");
+        hub.set_direct_executor(None);
+        assert!(hub.executor_connected(), "webview executor still counts after clearing direct");
     }
 
     #[test]

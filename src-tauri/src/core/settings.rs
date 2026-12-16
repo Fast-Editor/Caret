@@ -539,6 +539,24 @@ impl Default for WarrenSettings {
     }
 }
 
+/// T3 Code bridge (docs/T3.md): Caret as a provider inside T3 (`caret acp`, so Caret threads are reachable from
+/// T3's desktop/web/iPhone apps) and delegating threads out to a T3 server (MCP preset + handoff command).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
+pub struct T3Settings {
+    /// Master switch for the T3 bridge settings section and handoff actions.
+    pub enabled: bool,
+    /// MCP endpoint of the user's T3 server environment, e.g. `https://<host>/mcp` (Settings → Sharing & access → MCP URL in T3).
+    #[serde(skip_serializing_if = "Option::is_none")] pub mcp_url: Option<String>,
+    /// Secret id in `secrets.json` holding the scoped T3 MCP session token (`t3 auth session issue`).
+    pub token_ref: String,
+    /// Explicit path to the `t3` CLI; empty = resolve on the augmented PATH.
+    #[serde(skip_serializing_if = "Option::is_none")] pub binary_path: Option<String>,
+}
+impl Default for T3Settings {
+    fn default() -> Self { Self { enabled: false, mcp_url: None, token_ref: "t3_mcp".into(), binary_path: None } }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Settings {
@@ -569,10 +587,11 @@ pub struct Settings {
     pub remote: RemoteSettings,
     pub window: WindowSettings,
     pub warren: WarrenSettings,
+    pub t3: T3Settings,
 }
 impl Default for Settings {
     fn default() -> Self {
-        Self { providers: default_providers(), models: default_models(), tab: Default::default(), agent: Default::default(), indexing: Default::default(), ui: Default::default(), privacy: Default::default(), general: Default::default(), user_rules: String::new(), lsp: Default::default(), mcp: Default::default(), custom_modes: vec![], beta: Default::default(), keybindings: BTreeMap::new(), verify: Default::default(), sandbox: Default::default(), acp: Default::default(), terminal: Default::default(), router: Default::default(), notifications: Default::default(), chat: Default::default(), usage: Default::default(), worktrees: Default::default(), orchestrator: Default::default(), remote: Default::default(), window: Default::default(), warren: Default::default() }
+        Self { providers: default_providers(), models: default_models(), tab: Default::default(), agent: Default::default(), indexing: Default::default(), ui: Default::default(), privacy: Default::default(), general: Default::default(), user_rules: String::new(), lsp: Default::default(), mcp: Default::default(), custom_modes: vec![], beta: Default::default(), keybindings: BTreeMap::new(), verify: Default::default(), sandbox: Default::default(), acp: Default::default(), terminal: Default::default(), router: Default::default(), notifications: Default::default(), chat: Default::default(), usage: Default::default(), worktrees: Default::default(), orchestrator: Default::default(), remote: Default::default(), window: Default::default(), warren: Default::default(), t3: Default::default() }
     }
 }
 

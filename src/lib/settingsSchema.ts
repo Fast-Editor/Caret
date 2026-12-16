@@ -100,6 +100,7 @@ export const DEFAULTS: Settings = {
   remote: { enabled: false, host: '127.0.0.1', port: 17430 },
   window: { openFoldersIn: 'new' },
   warren: { enabled: false, apiUrl: 'http://api.warren.localhost:7337/v1', connectVia: undefined, apiKeyRef: 'warren', template: 'warren-base', shape: { cpu: 2, memory: 4, disk: 4 }, autoSleep: true, idleTimeoutSeconds: 900, remoteRoot: '/home/agent/work', syncExcludes: ['node_modules', 'target', 'dist', 'build', '.next', '.venv', '__pycache__', '.cache'], autoApproveCommands: true, defaultForNewThreads: false },
+  t3: { enabled: false, mcpUrl: undefined, tokenRef: 't3_mcp', binaryPath: undefined },
 }
 
 const PERMISSION_MODE_OPTIONS: SelectOption[] = [
@@ -271,6 +272,9 @@ export const SETTINGS_FIELDS: SettingField[] = [
   { id: 'mcp.enabled', page: 'mcp', type: 'boolean', title: 'Enable MCP', description: 'Connect to configured MCP servers and expose their tools to the agent.' },
   { id: 'orchestrator.enabled', page: 'mcp', type: 'boolean', title: 'Caret as an MCP server', description: 'Serve Caret itself as a loopback MCP server so Claude Code, Codex, Cursor or another Caret can create and drive threads here (bearer token required).', group: 'Orchestrator', keywords: ['orchestrator', 'mcp server', 'claude code', 'codex', 'cursor', 't3'] },
   { id: 'orchestrator.port', page: 'mcp', type: 'number', title: 'Orchestrator port', description: 'Preferred 127.0.0.1 port; the next ten are tried when it is busy.', min: 1024, max: 65535, step: 1, group: 'Orchestrator', dependsOn: 'orchestrator.enabled', keywords: ['orchestrator'] },
+  { id: 't3.enabled', page: 'mcp', type: 'boolean', title: 'T3 Code bridge', description: 'Connect Caret to a T3 Code server (docs/T3.md): register Caret as a provider inside T3 so its threads appear in T3’s desktop/web/iPhone apps, and delegate/handoff threads out to T3.', group: 'T3 Code', keywords: ['t3', 't3 code', 'iphone', 'mobile', 'remote'] },
+  { id: 't3.mcpUrl', page: 'mcp', type: 'string', title: 'T3 MCP URL', description: 'MCP endpoint of your T3 server (T3 → Settings → Sharing & access → MCP URL). "Connect" writes it into the user MCP config as the `t3` server.', group: 'T3 Code', placeholder: 'https://your-host/mcp', optional: true, dependsOn: 't3.enabled', keywords: ['t3', 'mcp url'] },
+  { id: 't3.binaryPath', page: 'mcp', type: 'string', title: 't3 CLI path', description: 'Explicit path to the `t3` command. Empty resolves it on PATH (used for `t3 status` and thread handoff).', group: 'T3 Code', placeholder: '/usr/local/bin/t3', optional: true, dependsOn: 't3.enabled', keywords: ['t3', 'cli', 'binary'] },
   { id: 'lsp.enabled', page: 'appearance', type: 'boolean', title: 'Language servers', description: 'Start installed language servers for diagnostics, hover, go to definition.', group: 'Editor', keywords: ['lsp', 'intellisense'] },
   { id: 'chat.autoSettleDays', page: 'agent', type: 'number', title: 'Auto-settle idle threads', description: 'Move threads with no activity for this many days to the Settled section (0 = off). Pinned, snoozed and archived threads are never auto-settled.', unit: 'days', min: 0, max: 365, step: 1, group: 'Threads', keywords: ['settle', 'thread', 'lifecycle', 'history', 'snooze'] },
   // remote access (`caret serve`)
