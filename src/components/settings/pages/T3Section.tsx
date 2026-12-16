@@ -23,6 +23,8 @@ export function T3Section() {
   const [busy, setBusy] = useState<string | null>(null)
   const urlField = fieldsForPage('mcp').find((f) => f.id === 't3.mcpUrl')
   const binaryField = fieldsForPage('mcp').find((f) => f.id === 't3.binaryPath')
+  const handoffProviderField = fieldsForPage('mcp').find((f) => f.id === 't3.handoffProvider')
+  const handoffModelField = fieldsForPage('mcp').find((f) => f.id === 't3.handoffModel')
 
   const refresh = useCallback(async () => {
     try { setStatus(await api.t3.status()) } catch (e) { notify('error', 'T3 status failed', errorMessage(e)) }
@@ -91,6 +93,8 @@ export function T3Section() {
         </p>
         {urlField && <FieldControl field={urlField} />}
         {binaryField && <FieldControl field={binaryField} />}
+        {handoffProviderField && <FieldControl field={handoffProviderField} />}
+        {handoffModelField && <FieldControl field={handoffModelField} />}
         <Field label="Scoped MCP token" hint={status?.hasToken ? 'A token is stored. Enter a new one to replace it.' : undefined}>
           <div className="flex items-center gap-2">
             <TextInput mono type="password" value={token} onChange={setToken} placeholder="Paste the scoped token from the T3 host" />

@@ -33,7 +33,7 @@ fn init_tracing() {
     let file = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("caret.log")).ok();
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info,caret=debug,caret_lib=debug,tantivy=warn,hyper=warn,reqwest=warn"));
     use tracing_subscriber::prelude::*;
-    let stderr = tracing_subscriber::fmt::layer().with_target(true).compact();
+    let stderr = tracing_subscriber::fmt::layer().with_target(true).compact().with_writer(std::io::stderr); // stdout carries the ACP JSON-RPC stream in `caret acp`
     let registry = tracing_subscriber::registry().with(filter).with(stderr);
     match file {
         Some(f) => registry.with(tracing_subscriber::fmt::layer().with_ansi(false).with_writer(std::sync::Mutex::new(f))).init(),

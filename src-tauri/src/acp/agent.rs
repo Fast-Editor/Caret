@@ -131,7 +131,7 @@ impl Core {
                 let _ = self.mgr.resolve_question(&question.question_id, "(This ACP client has no way to answer questions interactively; proceed with your best judgment.)".into());
             }
             AgentEvent::Todos { todos, .. } => self.notify(&sid, json!({ "sessionUpdate": "plan", "entries": todos.iter().map(|t| json!({ "content": t.content, "priority": "medium", "status": t.status })).collect::<Vec<_>>() })),
-            AgentEvent::Usage { usage, context_tokens, .. } => self.notify(&sid, json!({ "sessionUpdate": "usage_update", "used": context_tokens, "inputTokens": usage.input_tokens, "outputTokens": usage.output_tokens })),
+            AgentEvent::Usage { usage, context_tokens, .. } => self.notify(&sid, json!({ "sessionUpdate": "usage_update", "used": context_tokens, "size": context_tokens.max(128_000), "inputTokens": usage.input_tokens, "outputTokens": usage.output_tokens })),
             AgentEvent::Title { title, .. } => self.notify(&sid, json!({ "sessionUpdate": "session_info_update", "title": title })),
             AgentEvent::MessageEnd { status, error, .. } => {
                 if let Some(e) = &error { self.notify(&sid, json!({ "sessionUpdate": "agent_message_chunk", "content": { "type": "text", "text": format!("\n\n({e})\n") } })); }

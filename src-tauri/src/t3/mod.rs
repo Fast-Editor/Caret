@@ -64,7 +64,7 @@ async fn run_t3(bin: &Path, args: &[&str], cwd: &Path, timeout_secs: u64) -> Res
     let stderr = String::from_utf8_lossy(&out.stderr);
     let tail: String = stderr.chars().rev().take(600).collect::<String>().chars().rev().collect();
     let head: String = stdout.chars().take(300).collect();
-    Err(CaretError::provider(format!("`t3 {}` failed: {}{}", args.join(" "), head, tail)))
+    Err(CaretError::provider(format!("`t3 {}` failed: {}{}", args.iter().take(2).copied().collect::<Vec<_>>().join(" "), head, tail)))
 }
 
 /// Normalise a T3 MCP endpoint: trim, and append `/mcp` when a bare host/URL is pasted.
@@ -212,7 +212,14 @@ pub async fn t3_handoff_thread(mgr: State<'_, Arc<AgentManager>>, settings: Stat
             .trim().to_string();
         (cwd, if prompt.is_empty() { "Continue.".into() } else { prompt })
     };
-    let provider = provider_id.as_deref().map(str::trim).filter(|p| !p.is_empty()).unwrap_or("caret");
+    // `t3 thread start --provider` takes a T3 provider *instance id* and must come with `--model`; without it T3 uses
+    // the project's default model, which is the right default for a handoff out of Caret.
+    let clean = |s: Option<&str>| s.map(str::trim).filter(|p| !p.is_empty()).map(str::to_string);
+    let provider = clean(provider_id.as_deref()).or_else(|| clean(eff.t3.handoff_provider.as_deref()));
+    let model = clean(eff.t3.handoff_model.as_deref());
+    let (Some(provider), Some(model)) = (provider, model) else {
+        return Err(CaretError::config("Set a handoff provider and model first: Settings → MCP → T3 Code → Handoff provider / Handoff model (e.g. claudeAgent_build_agent and claude-sonnet-5-5). `t3 thread start` needs both because the T3 project has no default model."));
+    };
     // Hold the Caret thread while the CLI starts the remote one. Otherwise it can receive a new
     // local turn during a slow network call, before the final T3 thread id is known.
     let previous_origin = {
@@ -222,7 +229,11 @@ pub async fn t3_handoff_thread(mgr: State<'_, Arc<AgentManager>>, settings: Stat
         s.origin.replace("t3:pending".into())
     };
     mgr.emit(AgentEvent::SessionReset { session_id: session_id.clone() });
-    let started = run_t3(&bin, &["thread", "start", &cwd.to_string_lossy(), &prompt, "--provider", provider, "--json"], &cwd, 180).await
+    let cwd_s = cwd.to_string_lossy().to_string();
+    let mut args: Vec<&str> = vec!["thread", "start", &cwd_s, &prompt];
+    args.extend(["--provider", provider.as_str(), "--model", model.as_str()]);
+    args.push("--json");
+    let started = run_t3(&bin, &args, &cwd, 180).await
         .and_then(|stdout| parse_thread_id(&stdout).ok_or_else(|| CaretError::provider(format!("could not read the T3 thread id from: {}", stdout.chars().take(300).collect::<String>()))));
     let thread_id = match started {
         Ok(id) => id,

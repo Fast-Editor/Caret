@@ -668,7 +668,7 @@ export interface OrchestratorSnippets { claudeCode: string; codexToml: string; c
 export interface RemoteSettings { enabled: boolean; host: string; port: number }
 // ───────────────────────────── T3 Code bridge (docs/T3.md) ─────────────────────────────
 /** Mirrors `T3Settings` in src-tauri/src/core/settings.rs. The MCP token lives in secrets.json under `tokenRef`. */
-export interface T3Settings { enabled: boolean; mcpUrl?: string; tokenRef: string; binaryPath?: string }
+export interface T3Settings { enabled: boolean; mcpUrl?: string; tokenRef: string; binaryPath?: string; handoffProvider?: string; handoffModel?: string }
 /** `t3_status`: local `t3` CLI probe plus what to register in T3 so Caret threads reach its desktop/web/iPhone apps. */
 export interface T3Status { installed: boolean; binary?: string; running: boolean; detail: string; status?: unknown; mcpUrl?: string; hasToken: boolean; caretBinary?: string; caretCommand: string }
 export interface T3ConnectResult { name: string; url: string; snippet: string }

@@ -100,7 +100,7 @@ export const DEFAULTS: Settings = {
   remote: { enabled: false, host: '127.0.0.1', port: 17430 },
   window: { openFoldersIn: 'new' },
   warren: { enabled: false, apiUrl: 'http://api.warren.localhost:7337/v1', connectVia: undefined, apiKeyRef: 'warren', template: 'warren-base', shape: { cpu: 2, memory: 4, disk: 4 }, autoSleep: true, idleTimeoutSeconds: 900, remoteRoot: '/home/agent/work', syncExcludes: ['node_modules', 'target', 'dist', 'build', '.next', '.venv', '__pycache__', '.cache'], autoApproveCommands: true, defaultForNewThreads: false },
-  t3: { enabled: false, mcpUrl: undefined, tokenRef: 't3_mcp', binaryPath: undefined },
+  t3: { enabled: false, mcpUrl: undefined, tokenRef: 't3_mcp', binaryPath: undefined, handoffProvider: undefined, handoffModel: undefined },
 }
 
 const PERMISSION_MODE_OPTIONS: SelectOption[] = [
@@ -275,6 +275,8 @@ export const SETTINGS_FIELDS: SettingField[] = [
   { id: 't3.enabled', page: 'mcp', type: 'boolean', title: 'T3 Code bridge', description: 'Connect Caret to a T3 Code server (docs/T3.md): register Caret as a provider inside T3 so its threads appear in T3’s desktop/web/iPhone apps, and delegate/handoff threads out to T3.', group: 'T3 Code', keywords: ['t3', 't3 code', 'iphone', 'mobile', 'remote'] },
   { id: 't3.mcpUrl', page: 'mcp', type: 'string', title: 'T3 MCP URL', description: 'MCP endpoint of your T3 server (T3 → Settings → Sharing & access → MCP URL). "Connect" writes it into the user MCP config as the `t3` server.', group: 'T3 Code', placeholder: 'https://your-host/mcp', optional: true, dependsOn: 't3.enabled', keywords: ['t3', 'mcp url'] },
   { id: 't3.binaryPath', page: 'mcp', type: 'string', title: 't3 CLI path', description: 'Explicit path to the `t3` command. Empty resolves it on PATH (used for `t3 status` and thread handoff).', group: 'T3 Code', placeholder: '/usr/local/bin/t3', optional: true, dependsOn: 't3.enabled', keywords: ['t3', 'cli', 'binary'] },
+  { id: 't3.handoffProvider', page: 'mcp', type: 'string', title: 'Handoff provider', description: 'T3 provider instance id used by Continue in T3 Code, e.g. claudeAgent_build_agent (T3 → Settings → Providers). Required together with the model.', group: 'T3 Code', placeholder: 'claudeAgent_build_agent', optional: true, dependsOn: 't3.enabled', keywords: ['t3', 'handoff', 'provider'] },
+  { id: 't3.handoffModel', page: 'mcp', type: 'string', title: 'Handoff model', description: 'Model slug for the handed-off T3 thread, e.g. claude-sonnet-5-5.', group: 'T3 Code', placeholder: 'claude-sonnet-5-5', optional: true, dependsOn: 't3.enabled', keywords: ['t3', 'handoff', 'model'] },
   { id: 'lsp.enabled', page: 'appearance', type: 'boolean', title: 'Language servers', description: 'Start installed language servers for diagnostics, hover, go to definition.', group: 'Editor', keywords: ['lsp', 'intellisense'] },
   { id: 'chat.autoSettleDays', page: 'agent', type: 'number', title: 'Auto-settle idle threads', description: 'Move threads with no activity for this many days to the Settled section (0 = off). Pinned, snoozed and archived threads are never auto-settled.', unit: 'days', min: 0, max: 365, step: 1, group: 'Threads', keywords: ['settle', 'thread', 'lifecycle', 'history', 'snooze'] },
   // remote access (`caret serve`)

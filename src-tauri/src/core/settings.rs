@@ -552,9 +552,13 @@ pub struct T3Settings {
     pub token_ref: String,
     /// Explicit path to the `t3` CLI; empty = resolve on the augmented PATH.
     #[serde(skip_serializing_if = "Option::is_none")] pub binary_path: Option<String>,
+    /// T3 provider instance id (e.g. `claudeAgent_build_agent`) used by "Continue in T3 Code". `t3 thread start` needs this together with the model.
+    #[serde(skip_serializing_if = "Option::is_none")] pub handoff_provider: Option<String>,
+    /// Model slug for the handoff thread (e.g. `claude-sonnet-5-5`).
+    #[serde(skip_serializing_if = "Option::is_none")] pub handoff_model: Option<String>,
 }
 impl Default for T3Settings {
-    fn default() -> Self { Self { enabled: false, mcp_url: None, token_ref: "t3_mcp".into(), binary_path: None } }
+    fn default() -> Self { Self { enabled: false, mcp_url: None, token_ref: "t3_mcp".into(), binary_path: None, handoff_provider: None, handoff_model: None } }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
