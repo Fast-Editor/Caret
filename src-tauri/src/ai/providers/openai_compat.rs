@@ -251,9 +251,12 @@ impl LlmProvider for OpenAiCompatProvider {
         let url = self.url("chat/completions");
         tracing::debug!(purpose = %req.purpose, model = %req.model.model, provider = %self.resolved.provider.id, "openai-compatible request");
         let mut include_stream_options = true;
+        let mut allow_reasoning_off = true;
         let mut attempt = 0u32;
         let resp = loop {
-            let body = build_body(req, self.kind(), include_stream_options);
+            let mut body = build_body(req, self.kind(), include_stream_options);
+            // Some endpoints (e.g. OpenRouter free reasoning models) reject an explicit `reasoning: {enabled: false}`.
+            if !allow_reasoning_off { if let Some(o) = body.as_object_mut() { if o.get("reasoning").map_or(false, |r| r.get("enabled") == Some(&json!(false))) { o.remove("reasoning"); } } }
             let fut = self.apply_auth(self.client.post(&url)).json(&body).send();
             let resp = tokio::select! { _ = cancel.cancelled() => return Err(CaretError::cancelled()), r = fut => r };
             match resp {
@@ -263,6 +266,7 @@ impl LlmProvider for OpenAiCompatProvider {
                     let headers = r.headers().clone();
                     let text = r.text().await.unwrap_or_default();
                     if status == 400 && include_stream_options && text.contains("stream_options") { include_stream_options = false; continue; }
+                    if status == 400 && allow_reasoning_off && text.to_lowercase().contains("reasoning is mandatory") { allow_reasoning_off = false; continue; }
                     let (err, retryable) = classify_http_error(status, &text);
                     if retryable && attempt < 2 { attempt += 1; tokio::time::sleep(retry_delay(&headers, attempt)).await; continue; }
                     let _ = tx.send(LlmEvent::Error { message: err.message.clone(), retryable }).await;

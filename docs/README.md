@@ -26,7 +26,8 @@ top-level [README](../README.md) has the overview, install instructions and the 
 | [PROVIDERS.md](PROVIDERS.md) | Configuring AI providers and models: Anthropic, OpenAI, Azure, OpenAI-compatible servers, Ollama, OpenRouter, Gemini; keys; embeddings |
 | [AUTO_ROUTING.md](AUTO_ROUTING.md) | "Auto" model routing through the managed Lynkr sidecar: tiers, overrides, security model, troubleshooting |
 | [THREADS.md](THREADS.md) | Chat threads: pin, snooze, settle, archive with undo, grouped list and group by project, message search, queue vs steer, background send, notifications, forks, provider handoff, multi-model fan-out, worktree policies and scratch threads |
-| [ACP.md](ACP.md) | External agents over the Agent Client Protocol (Claude Code, Codex, Cursor, Grok Build, Gemini CLI, OpenCode, Pi…), per-agent model/effort/mode, sign-in and extra accounts |
+| [ACP.md](ACP.md) | External agents over the Agent Client Protocol (Claude Code, Codex, Cursor, Grok Build, Gemini CLI, OpenCode, Pi, Antigravity…), per-agent model/effort/mode, sign-in and extra accounts |
+| [T3.md](T3.md) | T3 Code bridge: Caret as an ACP provider inside T3 (`caret acp`, threads in T3's desktop/web/iPhone apps), delegating/handing threads off to a T3 server, and pull requests via `gh` |
 | [ORCHESTRATOR.md](ORCHESTRATOR.md) | Caret as an MCP server: let Claude Code, Codex, Cursor or another Caret spawn, steer, read and approve Caret threads on any provider or external agent (loopback, bearer token) |
 | [VERIFIED_DIFF.md](VERIFIED_DIFF.md) | The verification engine that runs after agent turns: checks, risk tiers, proof panel, build-before-test |
 | [SANDBOX.md](SANDBOX.md) | Shell command classification, macOS Seatbelt / Linux bubblewrap sandboxing, MCP tool pins |

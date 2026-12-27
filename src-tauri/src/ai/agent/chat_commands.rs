@@ -53,7 +53,7 @@ pub fn chat_rename_session(mgr: Mgr<'_>, session_id: String, title: String) -> R
 pub fn chat_duplicate_session(mgr: Mgr<'_>, session_id: String) -> Result<ChatSessionView> {
     let h = mgr.handle(&session_id)?;
     let mut s = h.session.lock().clone();
-    s.id = new_id(); s.title = format!("{} (copy)", s.title); s.created_at = now_ms(); s.updated_at = now_ms(); s.status = SessionStatus::Idle; s.queued.clear(); s.worktree_path = None; s.branch = None; s.cwd = s.workspace_root.clone(); s.checkpoints.clear(); s.transcript_marks.clear(); s.changes.clear(); s.pinned = false;
+    s.id = new_id(); s.title = format!("{} (copy)", s.title); s.created_at = now_ms(); s.updated_at = now_ms(); s.status = SessionStatus::Idle; s.queued.clear(); s.worktree_path = None; s.branch = None; s.cwd = s.workspace_root.clone(); s.checkpoints.clear(); s.transcript_marks.clear(); s.changes.clear(); s.pinned = false; s.origin = None;
     let nh = crate::ai::agent::manager::SessionHandle::new(s);
     let v = nh.session.lock().view();
     mgr.persist_now(&nh);
@@ -83,6 +83,7 @@ pub async fn chat_send(app: AppHandle, mgr: Mgr<'_>, req: SendMessageRequest) ->
 /// Claude Code thread stays with Claude Code instead of silently falling back to the built-in agent and default model.
 async fn dispatch(app: &AppHandle, mgr: &Mgr<'_>, req: SendMessageRequest) -> Result<()> {
     let h = mgr.handle(&req.session_id)?;
+    AgentManager::ensure_writable_session(&h)?;
     let agent = {
         let mut s = h.session.lock();
         if let Some(a) = req.agent_id.as_deref().filter(|a| !a.is_empty()) { let next = if a == "caret" { None } else { Some(a.to_string()) }; if s.agent_id != next { s.agent_id = next; } }
@@ -117,6 +118,7 @@ pub fn chat_queue_remove(mgr: Mgr<'_>, session_id: String, queued_id: String) ->
 #[tauri::command]
 pub async fn chat_queue_send_now(mgr: Mgr<'_>, session_id: String, queued_id: String) -> Result<()> {
     let h = mgr.handle(&session_id)?;
+    AgentManager::ensure_writable_session(&h)?;
     let item = { let mut s = h.session.lock(); let idx = s.queued.iter().position(|q| q.id == queued_id).ok_or_else(|| CaretError::not_found("queued message"))?; let it = s.queued.remove(idx); s.queued.insert(0, it.clone()); it };
     let q = h.session.lock().queued.clone();
     mgr.emit(AgentEvent::Queue { session_id: session_id.clone(), queued: q });
@@ -188,6 +190,7 @@ fn truncate_to(h: &crate::ai::agent::manager::SessionHandle, message_id: &str, i
 #[tauri::command]
 pub async fn chat_regenerate(mgr: Mgr<'_>, session_id: String, message_id: String) -> Result<()> {
     let h = mgr.handle(&session_id)?;
+    AgentManager::ensure_writable_session(&h)?;
     if h.is_running() { return Err(CaretError::invalid("Stop the agent first")); }
     let Some((text, context, images, mode)) = truncate_to(&h, &message_id, true)? else { return Ok(()) };
     mgr.persist_now(&h); mgr.emit(AgentEvent::SessionReset { session_id: session_id.clone() });
@@ -197,6 +200,7 @@ pub async fn chat_regenerate(mgr: Mgr<'_>, session_id: String, message_id: Strin
 #[tauri::command]
 pub async fn chat_edit_message(app: AppHandle, mgr: Mgr<'_>, session_id: String, message_id: String, text: String) -> Result<()> {
     let h = mgr.handle(&session_id)?;
+    AgentManager::ensure_writable_session(&h)?;
     if h.is_running() { return Err(CaretError::invalid("Stop the agent first")); }
     let Some((_, context, images, mode)) = truncate_to(&h, &message_id, true)? else { return Ok(()) };
     // Resend with what the thread was using: its model (not the settings default) and, via `dispatch`, its agent.
@@ -266,6 +270,7 @@ pub async fn start_plan_build(app: &AppHandle, root: Option<PathBuf>, plan_path:
 pub async fn chat_steer(app: AppHandle, mgr: Mgr<'_>, req: SendMessageRequest) -> Result<()> {
     if req.session_id.is_empty() { return Err(CaretError::invalid("sessionId is required")); }
     let h = mgr.handle(&req.session_id)?;
+    AgentManager::ensure_writable_session(&h)?;
     let agent = {
         let mut s = h.session.lock();
         if let Some(a) = req.agent_id.as_deref().filter(|a| !a.is_empty()) { let next = if a == "caret" { None } else { Some(a.to_string()) }; if s.agent_id != next { s.agent_id = next; } }
@@ -344,6 +349,7 @@ pub fn chat_fork_session(mgr: Mgr<'_>, session_id: String, message_id: Option<St
 #[tauri::command]
 pub async fn chat_handoff_session(app: AppHandle, mgr: Mgr<'_>, session_id: String, agent_id: Option<String>, model_id: Option<String>) -> Result<ChatSessionView> {
     let h = mgr.handle(&session_id)?;
+    AgentManager::ensure_writable_session(&h)?;
     let settings = mgr.settings();
     let secrets = app.state::<SettingsState>();
     let resolve = |m: Option<&str>| crate::ai::llm::resolve_model(&settings, &secrets, m);

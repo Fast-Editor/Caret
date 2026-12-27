@@ -4,6 +4,38 @@ All notable changes to Caret. The version here must match `package.json`, `src-t
 
 ## Unreleased
 
+- Headless remote access: `caret serve --headless [--port N] [--dist <dir>] [folder]` serves the same paired
+  browser UI with **no desktop window or webview at all**. The relay hub gains a direct in-process executor
+  (`src-tauri/src/remote/headless.rs`) that runs app/settings/workspace/fs/git/PR/chat commands against the Rust
+  core (including `chat_subscribe` streaming as channel callbacks and `plugin:event|listen` for settings/git/fs/
+  workspace events), so Caret can run under launchd/systemd or over SSH on a headless host. Frontend assets come
+  from a `dist/` build on disk (`--dist` / `$CARET_REMOTE_DIST` / `./dist`). Honest limits: terminals, LSP,
+  debugger, MCP, codebase index, browser tool, external ACP agents and usage commands answer
+  `not_available_headless` in this mode — use GUI `caret serve` for those. New settings/commands surface:
+  `ServeArgs.headless/dist`, `Hub::set_direct_executor`, `Deps.direct_executor`. See docs/REMOTE.md.
+- T3 Code bridge (docs/T3.md): Caret can now be used *inside* T3 Code and T3 Code inside Caret.
+  `caret acp` runs Caret's built-in agent headless as an ACP v1 agent on stdio (initialize, session/new/load with
+  transcript replay, prompt streaming, cancel, set_mode, set_config_option for model/effort/permission mode), so
+  registering the binary as a Local ACP command provider in T3 makes Caret threads — with your own models, tools,
+  command classification and sandbox — appear in T3's desktop, web and iPhone apps, approvals answered from there.
+  ACP-born sessions persist as ordinary Caret sessions (origin `t3-acp`) in `~/.caret/sessions`. Degradation is
+  explicit: MCP tools, the codebase index and the browser tool need the desktop app; agent questions are posted to
+  the transcript and answered with an "unanswerable here" marker instead of hanging. Settings → MCP → T3 Code
+  stores a scoped T3 MCP token, probes the local `t3` CLI (`t3 status --json`), writes the `t3` streamable-HTTP
+  server into `~/.caret/mcp.json` (Bearer header, file chmod 0600) so Caret's agent can call `t3_thread_*` tools,
+  and shows the register-in-T3 snippet. Thread menus gain **Continue in T3 Code**: `t3 thread start --provider caret
+  --json` with the budgeted history as the first prompt, the local thread marked `t3:<id>` and read-only. New
+  settings `t3.enabled/mcpUrl/tokenRef/binaryPath`; commands `t3_status`, `t3_set_token`, `t3_connect_mcp`,
+  `t3_handoff_thread`.
+- Pull requests from Source Control: **Create pull request…** (and palette `git.createPr`) checks for an existing
+  PR for the branch, prompts for title/body, pushes with `-u` when needed, and runs `gh pr create` (GitHub CLI),
+  opening the PR URL. **Watch pull request** (`git.watchPr`) polls the branch's PR every two minutes and wakes the
+  active thread with a `[PR watch]` follow-up when checks fail/recover, reviews land, conflicts appear, or the PR
+  merges/closes (stops on merge/close, after 16 wakes or 8 fetch failures; `git.watchPrStop` ends it sooner).
+  New commands `git_create_pr`, `git_pr_view`, `git_pr_watch_start`, `git_pr_watch_stop`, `git_pr_watch_list`.
+- External agents: **Google Antigravity** (`agy acp`, sign in with `agy acp --login`), **Kiro** (`kiro-cli acp`),
+  **Muse Code** (`muse acp`) and **fx** (`fx acp`) join Claude Code, Codex, Cursor, Grok Build, Gemini CLI,
+  OpenCode, Pi and GLM in Settings → Agents.
 - Warren sandboxes: agent commands can run in a persistent Linux computer instead of on this Mac. Warren
   (https://github.com/veerareddyvishal144/warren) gives every thread a gVisor instance with a shell, a home directory
   that survives sleep, and exec/files APIs behind one key. Settings → Sandboxes configures the connection (API URL, key

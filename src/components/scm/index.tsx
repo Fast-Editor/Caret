@@ -3,7 +3,7 @@
  * Exports: <ScmView/> (sidebar), initScmModule() (registers commands; idempotent, also runs on import).
  */
 import { useEffect, useState } from 'react'
-import { ArrowDown, ArrowUp, ChevronDown, Cloud, CloudDownload, CloudUpload, GitBranch, MoreHorizontal, RefreshCw, FolderGit2, Archive, ArchiveRestore, Plus } from 'lucide-react'
+import { ArrowDown, ArrowUp, ChevronDown, Cloud, CloudDownload, CloudUpload, GitBranch, GitPullRequest, MoreHorizontal, RefreshCw, FolderGit2, Archive, ArchiveRestore, Plus } from 'lucide-react'
 import { initGitStore, useGit } from '@/store/git'
 import { initWorkspaceStore, useWorkspace } from '@/store/workspace'
 import { registerCommands, hasCommand, runCommand, Cmd } from '@/lib/commands'
@@ -64,6 +64,8 @@ export function ScmView() {
           { id: 'pull-rebase', label: 'Pull (rebase)', onSelect: () => void safe(() => useGit.getState().pull(true).then(reportRemote('Pull'))) },
           { id: 'push', label: 'Push', icon: <CloudUpload size={12} />, onSelect: () => void runCommand(Cmd.gitPush) },
           { id: 'push-force', label: 'Push (force)…', danger: true, onSelect: async () => { if (await confirmDialog({ title: 'Force push?', message: `This overwrites ${status?.upstream ?? 'the remote branch'}.`, danger: true, confirmLabel: 'Force push' })) void safe(() => useGit.getState().push({ force: true }).then(reportRemote('Force push'))) } },
+          { id: 'create-pr', label: 'Create pull request…', icon: <GitPullRequest size={12} />, onSelect: () => void runCommand('git.createPr') },
+          { id: 'watch-pr', label: 'Watch pull request for this thread', icon: <GitPullRequest size={12} />, onSelect: () => void runCommand('git.watchPr') },
           'sep',
           { id: 'branch', label: 'Switch branch…', icon: <GitBranch size={12} />, onSelect: () => setPickerOpen(true) },
           { id: 'new-branch', label: 'Create branch…', icon: <Plus size={12} />, onSelect: () => void runCommand(Cmd.gitNewBranch) },
@@ -109,6 +111,44 @@ export function initScmModule(): void {
     { id: Cmd.gitPush, title: 'Git: Push', category: 'Git', run: () => safe(() => g().push().then(reportRemote('Push'))) },
     { id: Cmd.gitPull, title: 'Git: Pull', category: 'Git', run: () => safe(() => g().pull().then(reportRemote('Pull'))) },
     { id: Cmd.gitFetch, title: 'Git: Fetch', category: 'Git', run: () => safe(() => g().fetch().then((r) => { if (r && !r.ok) notify('error', 'Fetch failed', r.output) })) },
+    { id: 'git.createPr', title: 'Git: Create Pull Request…', category: 'Git', run: async () => {
+      const { api } = await import('@/lib/api')
+      try {
+        const existing = await api.git.prView().catch(() => null)
+        if (existing?.url) {
+          if (await confirmDialog({ title: `Pull request #${existing.number ?? ''} already exists`, message: existing.title ?? existing.url, confirmLabel: 'Open pull request' })) void api.app.openExternal(existing.url)
+          return
+        }
+        const title = await promptDialog({ title: 'Create pull request', message: 'Pushes the branch if needed, then opens a PR with the GitHub CLI (gh).', placeholder: 'PR title', confirmLabel: 'Next', validate: (v) => v.trim() ? null : 'Title required' })
+        if (!title) return
+        const body = await promptDialog({ title: 'Pull request description', placeholder: 'Description (optional — Esc to cancel)', confirmLabel: 'Create pull request' })
+        if (body === null) return
+        const r = await api.git.createPr({ title, body: body || undefined })
+        if (!r.ok) { notify('error', 'Could not create pull request', r.output); return }
+        notify('success', r.existing ? 'Pull request already exists' : 'Pull request created', r.url ?? undefined)
+        if (r.url) void api.app.openExternal(r.url)
+        await g().refresh()
+      } catch (e) { notify('error', 'Could not create pull request', errorMessage(e)) }
+    } },
+    { id: 'git.watchPr', title: 'Git: Watch Pull Request', category: 'Git', run: async () => {
+      const { api } = await import('@/lib/api')
+      const { useChat } = await import('@/store/chat')
+      const sid = useChat.getState().activeSessionId
+      if (!sid) { notify('error', 'Open a chat thread first', 'The PR watch wakes that thread when checks, reviews or PR state change.'); return }
+      try {
+        const info = await api.git.watchStart(sid)
+        notify('success', `Watching PR #${info.number ?? ''} (${info.branch})`, 'This thread will be woken when checks fail/pass, reviews land, conflicts appear, or the PR merges/closes. Stop with “Git: Stop Watching Pull Request”.')
+      } catch (e) { notify('error', 'Could not watch pull request', errorMessage(e)) }
+    } },
+    { id: 'git.watchPrStop', title: 'Git: Stop Watching Pull Request', category: 'Git', run: async () => {
+      const { api } = await import('@/lib/api')
+      const { useChat } = await import('@/store/chat')
+      const sid = useChat.getState().activeSessionId
+      try {
+        const stopped = sid ? await api.git.watchStop(sid) : false
+        notify(stopped ? 'success' : 'error', stopped ? 'PR watch stopped' : 'No PR watch for this thread', stopped ? undefined : 'No active watch is attached to the current thread.')
+      } catch (e) { notify('error', 'Could not stop PR watch', errorMessage(e)) }
+    } },
     { id: Cmd.gitCheckout, title: 'Git: Checkout Branch…', category: 'Git', run: async (a) => { const ref = (a as { ref?: string } | undefined)?.ref; if (ref) await safe(() => g().checkout(ref)); else if (branchPickerOpener) branchPickerOpener(true); else void runCommand(Cmd.showScm) } },
     { id: Cmd.gitNewBranch, title: 'Git: Create Branch…', category: 'Git', run: async () => { const name = await promptDialog({ title: 'Create branch', message: 'Branch from current HEAD and check it out.', placeholder: 'feature/name', validate: (v) => (isValidBranchName(v) ? null : 'Invalid branch name') }); if (name) await safe(() => g().createBranch(name, true).then(() => notify('success', `Switched to new branch ${name}`))) } },
     { id: Cmd.gitOpenDiff, title: 'Git: Open Changes', category: 'Git', hidden: true, run: (a) => { const { path, staged, base } = (a ?? {}) as { path: string; staged?: boolean; base?: string }; return openChangeDiff(path, !!staged, base) } },

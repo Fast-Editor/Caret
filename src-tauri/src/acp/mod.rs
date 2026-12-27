@@ -11,6 +11,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 
 pub mod protocol;
+pub mod agent;
 pub mod process;
 pub mod client;
 pub mod bridge;

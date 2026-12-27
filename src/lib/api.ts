@@ -87,6 +87,11 @@ const apiBase = {
     fetch: () => invoke<T.GitRemoteOpResult>('git_fetch'),
     stash: (message?: string) => invoke<T.GitRemoteOpResult>('git_stash', { message }),
     stashPop: () => invoke<T.GitRemoteOpResult>('git_stash_pop'),
+    createPr: (opts: { title: string; body?: string; draft?: boolean; base?: string }) => invoke<T.GitPrCreateResult>('git_create_pr', { ...opts }),
+    prView: () => invoke<T.GitPrInfo | null>('git_pr_view'),
+    watchStart: (sessionId: string, intervalSecs?: number) => invoke<T.GitPrWatchInfo>('git_pr_watch_start', { sessionId, intervalSecs }),
+    watchStop: (sessionId: string) => invoke<boolean>('git_pr_watch_stop', { sessionId }),
+    watchList: () => invoke<T.GitPrWatchInfo[]>('git_pr_watch_list'),
     worktrees: () => invoke<T.GitWorktree[]>('git_worktrees'),
     worktreeAdd: (path: string, branch: string, createBranch = true) => invoke<T.GitWorktree>('git_worktree_add', { path, branch, createBranch }),
     worktreeRemove: (path: string, force = false) => invoke<void>('git_worktree_remove', { path, force }),
@@ -406,6 +411,13 @@ export const apiWave1 = {
     status: () => invoke<T.OrchestratorStatus>('orchestrator_status'),
     rotateToken: () => invoke<T.OrchestratorStatus>('orchestrator_rotate_token'),
     snippets: () => invoke<T.OrchestratorSnippets>('orchestrator_snippets'),
+  },
+  /** T3 Code bridge (docs/T3.md): Caret-as-provider status, T3 MCP preset, thread handoff to T3. */
+  t3: {
+    status: () => invoke<T.T3Status>('t3_status'),
+    setToken: (token: string) => invoke<void>('t3_set_token', { token }),
+    connectMcp: (url: string) => invoke<T.T3ConnectResult>('t3_connect_mcp', { url }),
+    handoffThread: (sessionId: string, providerId?: string) => invoke<T.T3HandoffResult>('t3_handoff_thread', { sessionId, providerId }),
   },
 }
 export type ApiWave1 = typeof apiWave1

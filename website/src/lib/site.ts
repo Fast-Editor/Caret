@@ -60,7 +60,7 @@ export const features: Feature[] = [
   { icon: "book", title: "Rules and knowledge", body: ".caret rules, .cursorrules, AGENTS.md and CLAUDE.md, memories, hooks, slash commands, skills, subagents and plans." },
   { icon: "search", title: "Codebase index", body: "Ignore-aware walker, language-aware chunking, BM25 with tantivy plus optional embeddings via Ollama or any OpenAI-compatible endpoint, hybrid retrieval." },
   { icon: "plug", title: "MCP", body: "stdio, streamable HTTP and SSE servers from .caret/mcp.json or Cursor's config, with tools, resources, prompts, per-tool enable and logs." },
-  { icon: "users", title: "External agents", body: "Run Claude Code, Codex, Cursor, Grok Build, Gemini CLI, OpenCode, Pi or any Agent Client Protocol agent per chat, with its model, effort and permission mode in the composer." },
+  { icon: "users", title: "External agents", body: "Run Claude Code, Codex, Cursor, Grok Build, Gemini CLI, OpenCode, Pi, Antigravity or any Agent Client Protocol agent per chat, with its model, effort and permission mode in the composer. Caret itself can also run inside T3 Code as a provider (`caret acp`), so its threads appear in T3's desktop, web and iPhone apps." },
   { icon: "route", title: "Auto routing", body: "A managed Lynkr sidecar scores each request and picks one of your own models per tier, with session pins and fallback. Every reply shows which model answered." },
   { icon: "shield", title: "Command safety", body: "Every agent shell command is parsed and classified before it runs. Destructive commands always ask, blocked ones never run, approved ones run under Seatbelt or bubblewrap." },
   { icon: "bug", title: "Run and Debug", body: "A Debug Adapter Protocol client with breakpoints, stepping, variables, watch and a debug console for Node, TypeScript and Python, launch.json compatible." },
@@ -85,7 +85,7 @@ export const faq = [
   },
   {
     q: "Can I use my Claude Code or Codex subscription?",
-    a: "Yes, and your Cursor and Grok Build subscriptions too. Pick Claude Code, Codex, Cursor, Grok Build, Gemini CLI, OpenCode, Pi or any ACP agent from the composer. The agent runs locally with its own login: Settings → Agents shows the signed-in state of each one with a Sign in button, and supports a second account per provider, for example a work plan next to a personal one. Its text, tool calls, permission prompts, diffs and terminals flow through Caret's UI.",
+    a: "Yes, and your Cursor and Grok Build subscriptions too. Pick Claude Code, Codex, Cursor, Grok Build, Gemini CLI, OpenCode, Pi, Antigravity or any ACP agent from the composer. The agent runs locally with its own login: Settings → Agents shows the signed-in state of each one with a Sign in button, and supports a second account per provider, for example a work plan next to a personal one. Its text, tool calls, permission prompts, diffs and terminals flow through Caret's UI.",
   },
   {
     q: "What about local models?",
@@ -115,6 +115,8 @@ export const parity: ParityRow[] = [
   { group: "Agents and subscriptions", feature: "ChatGPT subscription via Codex", caret: "yes", t3: "yes", cursor: "no" },
   { group: "Agents and subscriptions", feature: "Cursor subscription", caret: "yes", t3: "yes", cursor: "yes" },
   { group: "Agents and subscriptions", feature: "Grok Build", caret: "yes", t3: "yes", cursor: "no" },
+  { group: "Agents and subscriptions", feature: "Google Antigravity", caret: "yes", t3: "yes", cursor: "no" },
+  { group: "Agents and subscriptions", feature: "Kiro, Muse Code, fx", caret: "yes", t3: "yes", cursor: "no" },
   { group: "Agents and subscriptions", feature: "Gemini CLI, OpenCode, Pi", caret: "yes", t3: "partial", cursor: "no" },
   { group: "Agents and subscriptions", feature: "Any Agent Client Protocol agent", caret: "yes", t3: "yes", cursor: "no" },
   { group: "Agents and subscriptions", feature: "Local models (Ollama, LM Studio, vLLM)", caret: "yes", t3: "no", cursor: "partial" },
@@ -136,8 +138,8 @@ export const parity: ParityRow[] = [
   { group: "Safety", feature: "Verified diffs after each turn", caret: "yes", t3: "no", cursor: "no" },
   // Remote
   { group: "Remote", feature: "Headless server with web client (LAN or Tailscale)", caret: "yes", t3: "yes", cursor: "no" },
-  { group: "Remote", feature: "Mobile app", caret: "no", t3: "yes", cursor: "partial" },
-  { group: "Remote", feature: "Hosted relay or cloud agents", caret: "no", t3: "yes", cursor: "yes" },
+  { group: "Remote", feature: "Mobile app", caret: "partial", t3: "yes", cursor: "partial", note: "Caret threads reach the T3 iPhone app by running Caret as a provider inside T3 (`caret acp`); Caret has no mobile app of its own." },
+  { group: "Remote", feature: "Hosted relay or cloud agents", caret: "partial", t3: "yes", cursor: "yes", note: "Reach a T3 server via T3 Connect for delegated/handed-off threads; Caret's own relay is LAN/Tailscale (`caret serve`)." },
   // Footprint
   { group: "Footprint", feature: "No bundled Chromium, no Node at run time", caret: "yes", t3: "no", cursor: "no" },
   { group: "Footprint", feature: "Open source", caret: "yes", t3: "yes", cursor: "no" },

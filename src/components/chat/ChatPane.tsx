@@ -86,7 +86,11 @@ export function ChatPane({ embedded }: { embedded?: boolean } = {}) {
             {session && <ProofPanel sessionId={activeId} compact />}
             {session && <ReviewBar sessionId={activeId} changes={session.pendingChanges} />}
             {session && <QueuedMessages sessionId={activeId} queued={session.queuedMessages} />}
-            <Composer sessionId={activeId} autoFocusNonce={focusNonce} />
+            {session?.origin?.startsWith('t3:') ? (
+              <div className="m-2 rounded-lg border border-border bg-input px-3 py-2 text-xs text-muted">
+                {session.origin === 't3:pending' ? 'Starting the T3 Code thread…' : <>This thread was handed off to T3 Code. Continue in T3 thread <span className="mono selectable">{session.origin.slice(3)}</span>, or fork it to continue in Caret.</>}
+              </div>
+            ) : <Composer sessionId={activeId} autoFocusNonce={focusNonce} />}
           </>
         ) : (
           <div className="flex-1 flex items-center justify-center text-muted text-[12px]">{sessionsLoaded ? 'Starting…' : 'Loading chats…'}</div>
