@@ -1,0 +1,23 @@
+{
+  "name": "keel-engine",
+  "version": "0.1.0",
+  "description": "Prove what a code change can't break, and report the evidence ladder (R0 behavior, R2 Lean proofs, R3 implementation checks).",
+  "type": "module",
+  "bin": {
+    "keel": "bin/keel.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "selfcheck": "node bin/keel.mjs run --config examples/self/keel.yaml --repo examples/self --quiet"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "keel.schema.json",
+    "README.md"
+  ],
+  "license": "MIT"
+}

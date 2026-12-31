@@ -1,0 +1,5 @@
+name = "keel-verification"
+defaultTargets = ["ConfinementContract"]
+
+[[lean_lib]]
+name = "ConfinementContract"

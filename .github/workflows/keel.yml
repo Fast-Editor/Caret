@@ -1,0 +1,26 @@
+name: Keel
+
+# Runs the Keel evidence ladder (R2 Lean proofs + R3 source checks + R0/R1
+# behavioral repro) on every PR and push to main, using the engine vendored at
+# tools/keel/ (canonical source: github.com/Fast-Editor/keel). Self-contained:
+# the grep/rustc checks need no Tauri system libraries.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+jobs:
+  keel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Install Lean (elan)
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Keel run
+        run: node tools/keel/bin/keel.mjs run --repo .
