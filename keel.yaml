@@ -1,0 +1,44 @@
+version: 0
+name: caret
+invariant: "An agent file operation only touches paths inside the opened workspace root — a path that escapes it (an absolute path, or a `..` traversal) is refused, or gated behind explicit approval. The guard is paths::confine; the file tools must route through it."
+
+model:
+  dir: verification
+  build: lake build
+  properties:
+    - name: confine_within
+      kind: proved
+      claim: "CONTRACT: confine never returns a path outside the workspace root (a local fact, no approval prompt needed)."
+    - name: fixed_read_safe
+      kind: proved
+      claim: "A read routed through confine therefore always resolves inside the workspace."
+    - name: read_escapes_absolute
+      kind: witness
+      claim: "THE GAP: the current unconfined resolve (what the file tools call) escapes the workspace for an absolute path like /etc/passwd."
+    - name: read_escapes_relative
+      kind: witness
+      claim: "THE GAP: the unconfined resolve also escapes via a `..` traversal in a relative path."
+    - name: confine_refuses_absolute
+      kind: proved
+      claim: "THE FIX refuses exactly that absolute escape."
+    - name: confine_allows_inside
+      kind: proved
+      claim: "No false positives: a genuinely in-workspace read still resolves under confine."
+
+checks:
+  # R3 — map the proved model onto the real code. These are grep-level so CI
+  # needs no Tauri system toolchain (webkit2gtk, etc.) to run the ladder.
+  - name: "confine guard present in paths.rs"
+    run: "grep -q 'pub fn confine' src-tauri/src/paths.rs"
+  - name: "cargo test paths (needs Tauri toolchain)"
+    run: "cargo test -p caret paths:: --quiet 2>&1 | grep -q 'test result: ok'"
+    optional: true
+
+behavior:
+  # R0/R1 — a dependency-free transcription of paths.rs normalize/confine/resolve,
+  # compiled with rustc --test. Observes the escape directly. Hardened to FAIL
+  # (not pass vacuously) if the repro is missing: grep requires a passing count.
+  - name: "observed: unconfined read resolves outside the workspace; confine refuses"
+    run: "rustc --test --edition 2021 verification/repro/confine_repro.rs -o /tmp/keel_confine_repro 2>/dev/null && /tmp/keel_confine_repro 2>&1 | grep -q 'test result: ok. 1 passed'"
+  - name: "observed: a read is classified ReadOnly => Allow — no path check, no approval"
+    run: "grep -q 'ToolEffect::ReadOnly | ToolEffect::Benign => Decision::Allow' src-tauri/src/ai/agent/policy.rs"

@@ -1,0 +1,34 @@
+name: Keel
+
+# Runs the Keel evidence ladder (R2 Lean proofs + R3 source checks + R0/R1
+# behavioral repro) on every PR and push to main. The engine is fetched from its
+# canonical repo (github.com/Fast-Editor/keel), pinned to a commit for
+# reproducibility — no copy is vendored into this repo.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+env:
+  # Pin the engine to a specific commit. Bump deliberately to adopt engine changes.
+  KEEL_REF: 2ec928220f703807e9c1f5e83f2dfe4ccb6fe142
+
+jobs:
+  keel:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+      - name: Fetch the Keel engine (pinned)
+        run: |
+          git clone https://github.com/Fast-Editor/keel "$RUNNER_TEMP/keel"
+          git -C "$RUNNER_TEMP/keel" checkout "$KEEL_REF"
+      - name: Install Lean (elan)
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh | sh -s -- -y --default-toolchain none
+          echo "$HOME/.elan/bin" >> "$GITHUB_PATH"
+      - name: Keel run
+        run: node "$RUNNER_TEMP/keel/bin/keel.mjs" run --repo .
